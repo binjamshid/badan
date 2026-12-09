@@ -76,8 +76,12 @@ enum GeneralKnowledgeCards {
             guard let offset = calendar.dateComponents([.day], from: self.day(date), to: day).day,
                   (0...1).contains(offset) else { return nil }
             let clock = calendar.dateComponents([.hour, .minute, .second], from: date)
-            return Double((clock.hour ?? 0) * 60 + (clock.minute ?? 0) - offset * 1440)
-                + Double(clock.second ?? 0) / 60
+            let hours = clock.hour ?? 0
+            let minutes = clock.minute ?? 0
+            let seconds = clock.second ?? 0
+            let minuteOfDay = hours * 60 + minutes
+            let relativeMinute = minuteOfDay - offset * 1_440
+            return Double(relativeMinute) + Double(seconds) / 60
         }
     }
 
