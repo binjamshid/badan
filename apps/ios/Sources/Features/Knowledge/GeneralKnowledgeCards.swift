@@ -1,0 +1,533 @@
+import Foundation
+
+/// Builds general cards from Badan's canonical records. Each comparison uses one reading per
+/// calendar day or night and keeps the source, device, and sample-data status fixed.
+enum GeneralKnowledgeCards {
+    @MainActor
+    static func load(_ env: AppEnvironment) throws -> [KnowledgeCard] {
+        let history = History(now: env.now(), timeZone: TimeZone.current.identifier)
+        let sampleMode = SeedController.isDemoDataActive
+        let hidden = Set(env.profile.hiddenMetricIds)
+        let catalog = try env.catalog.sources()
+        let hiddenSources = Set(catalog.filter { $0.status == .hidden }.map(\.id))
+        let names = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0.displayName) })
+        let sleepVisible = !hidden.contains(MetricID.timeAsleep)
+        let sessions = try sleepVisible
+            ? env.measurements.sessions(kind: .sleepPrimary, from: history.readStart, to: history.today)
+            : []
+        let eligibleSessions = sessions.filter { session in
+            isUsable(session.provenance, sampleMode: sampleMode, hiddenSources: hiddenSources)
+                && history.isLocal(session.tzId) && history.contains(session.endAt)
+        }
+        let stages = try env.measurements.stages(sessionIds: eligibleSessions.map(\.id))
+        let nights = nights(from: eligibleSessions, stages: stages, history: history)
+        var inputs: [String: [IntervalRecord]] = [:]
+        for metric in [MetricID.steps, MetricID.restingHeartRate, MetricID.respiratoryRate, MetricID.floors]
+        where !hidden.contains(metric) {
+            inputs[metric] = try env.measurements.intervalRecords(metricId: metric, from: history.readStart,
+                                                                   to: history.today).filter { row in
+                isUsable(row.provenance, sampleMode: sampleMode, hiddenSources: hiddenSources)
+                    && history.isLocal(row.tzId) && row.coverage >= 0.75 && row.value.isFinite
+            }
+        }
+        return build(history: history, nights: nights, intervals: inputs, sourceNames: names,
+                     awakeVisible: !hidden.contains(MetricID.sleepAwake))
+    }
+
+    // At most three completed week windows are considered, newest first. Each is compared with
+    // its own prior 28 complete days. A past change that met the gate is useful even if last week
+    // was uneventful, and the card's evidence shows the actual dates for both groups.
+    struct History {
+        let timeZone: String
+        let today: Date
+        let readStart: Date
+        let windows: [Window]
+
+        init(now: Date, timeZone: String) {
+            self.timeZone = timeZone
+            let today = DayAttribution.startOfDay(now, tz: timeZone)
+            self.today = today
+            var windows: [Window] = []
+            for weeksAgo in 0..<3 {
+                let end = DayAttribution.addingDays(-7 * weeksAgo, to: today, tz: timeZone)
+                windows.append(Window(recentStart: DayAttribution.addingDays(-7, to: end, tz: timeZone),
+                                      end: end,
+                                      baselineStart: DayAttribution.addingDays(-35, to: end, tz: timeZone)))
+            }
+            self.windows = windows
+            // Include the preceding evening of the earliest eligible sleep night.
+            self.readStart = DayAttribution.addingDays(-50, to: today, tz: timeZone)
+        }
+
+        var calendar: Calendar { DayAttribution.calendar(tz: timeZone) }
+
+        func isLocal(_ zone: String) -> Bool {
+            guard let recorded = TimeZone(identifier: zone) else { return false }
+            return recorded == TimeZone(identifier: timeZone)
+        }
+
+        func contains(_ date: Date) -> Bool { date >= readStart && date < today }
+
+        func day(_ date: Date) -> Date { calendar.startOfDay(for: date) }
+
+        /// A civil time relative to the waking day's midnight. Unlike elapsed seconds, a day
+        /// with a daylight-saving change preserves 07:00 as 420 minutes.
+        func clockMinutes(_ date: Date, relativeTo day: Date) -> Double? {
+            guard let offset = calendar.dateComponents([.day], from: self.day(date), to: day).day,
+                  (0...1).contains(offset) else { return nil }
+            let clock = calendar.dateComponents([.hour, .minute, .second], from: date)
+            return Double((clock.hour ?? 0) * 60 + (clock.minute ?? 0) - offset * 1440)
+                + Double(clock.second ?? 0) / 60
+        }
+    }
+
+    struct Window {
+        let recentStart: Date
+        let end: Date
+        let baselineStart: Date
+    }
+
+    struct RecordingSource: Hashable {
+        let id: String
+        let device: String?
+        let path: IngestionPath
+        let sample: Bool
+
+        init(_ provenance: Provenance) {
+            id = provenance.sourceId
+            device = provenance.deviceId
+            path = provenance.ingestionPath
+            sample = provenance.qualityFlags.contains(.sampleData)
+        }
+
+        var sortKey: String { "\(id)|\(device ?? "")|\(path.rawValue)|\(sample)" }
+
+        func label(names: [String: String]) -> LocalizedString {
+            if sample { return .init(en: "Badan sample data", ar: "بيانات بدن التجريبية") }
+            if let name = names[id] { return .init(en: name, ar: name) }
+            return path.displayLabel
+        }
+    }
+
+    private static func isUsable(_ provenance: Provenance, sampleMode: Bool, hiddenSources: Set<String>) -> Bool {
+        let excluded: Set<QualityFlag> = [.artifactSuspected, .gapFilled, .lowCoverage]
+        return !provenance.isSuppressed && !hiddenSources.contains(provenance.sourceId)
+            && provenance.qualityFlags.contains(.sampleData) == sampleMode
+            && excluded.isDisjoint(with: provenance.qualityFlags)
+    }
+
+    struct Night {
+        let day: Date
+        let source: RecordingSource
+        let minutes: Double
+        let onset: Double?
+        let waking: Double?
+        let awake: Double?
+        let sessions: [Session]
+    }
+
+    static func nights(from sessions: [Session], stages: [String: [SessionStage]], history: History) -> [Night] {
+        let byNight = Dictionary(grouping: sessions) { history.day($0.endAt) }
+        return byNight.compactMap { day, group in
+            let sorted = group.sorted { $0.startAt < $1.startAt }
+            guard let first = sorted.first, let last = sorted.last,
+                  sorted.allSatisfy({ RecordingSource($0.provenance) == RecordingSource(first.provenance) }),
+                  zip(sorted, sorted.dropFirst()).allSatisfy({ $0.endAt <= $1.startAt }),
+                  last.endAt.timeIntervalSince(first.startAt) <= 18 * 3600 else { return nil }
+            let lengths = sorted.compactMap { session -> Double? in
+                guard let seconds = session.detail.timeAsleepSeconds,
+                      seconds.isFinite, seconds > 0, seconds <= session.durationSeconds + 1 else { return nil }
+                return seconds / 60
+            }
+            guard lengths.count == sorted.count else { return nil }
+
+            let firstStage = asleepStages(stages[first.id] ?? []).first
+            let lastStage = asleepStages(stages[last.id] ?? []).last
+            // Timing is taken from explicit asleep stages. A session can also contain time in
+            // bed before sleep onset, so its outer bounds are not a substitute for those stages.
+            let onset = firstStage.flatMap { history.clockMinutes($0.startAt, relativeTo: day) }
+            let waking = lastStage.flatMap { history.clockMinutes($0.endAt, relativeTo: day) }
+            let awake = sorted.count == 1 ? coveredAwakeMinutes(stages[first.id] ?? []) : nil
+            return Night(day: day, source: RecordingSource(first.provenance), minutes: lengths.reduce(0, +),
+                         onset: onset, waking: waking, awake: awake, sessions: sorted)
+        }.sorted { $0.day < $1.day }
+    }
+
+    private static func asleepStages(_ stages: [SessionStage]) -> [SessionStage] {
+        stages.filter { $0.stage != .awake && $0.stage != .inBed && $0.endAt > $0.startAt }
+            .sorted { $0.startAt < $1.startAt }
+    }
+
+    /// An unobserved gap never becomes zero minutes awake. Count only explicit, non-overlapping
+    /// awake stages between the first and last sleep stages of a sufficiently covered night.
+    static func coveredAwakeMinutes(_ stages: [SessionStage]) -> Double? {
+        let asleep = asleepStages(stages)
+        guard let first = asleep.first, let last = asleep.last, last.endAt > first.startAt else { return nil }
+        let staged = stages
+            .filter { $0.stage != .inBed && $0.endAt > first.startAt && $0.startAt < last.endAt }
+            .sorted { $0.startAt < $1.startAt }
+        guard zip(staged, staged.dropFirst()).allSatisfy({ $0.endAt <= $1.startAt }) else { return nil }
+        var covered: TimeInterval = 0
+        var awake: TimeInterval = 0
+        for stage in staged {
+            let seconds = min(stage.endAt, last.endAt).timeIntervalSince(max(stage.startAt, first.startAt))
+            guard seconds > 0 else { return nil }
+            covered += seconds
+            if stage.stage == .awake { awake += seconds }
+        }
+        guard covered >= 0.9 * last.endAt.timeIntervalSince(first.startAt) else { return nil }
+        return awake / 60
+    }
+
+    struct DailyReading {
+        let point: KnowledgePoint
+        let source: RecordingSource
+    }
+
+    private static func intervalReadings(_ rows: [IntervalRecord], history: History,
+                                         fullDay: Bool) -> [DailyReading] {
+        let eligible = rows.filter { row in
+            guard history.contains(row.startAt) else { return false }
+            guard fullDay else { return row.aggregation == .mean && row.value > 0 }
+            let day = history.day(row.startAt)
+            let next = DayAttribution.addingDays(1, to: day, tz: history.timeZone)
+            // A positive recorded total does not guarantee watch wear throughout the day. An
+            // explicit zero may also be the result of deleted HealthKit samples, so omit it.
+            return row.aggregation == .sum && row.value > 0
+                && row.startAt == day && abs(row.endAt.timeIntervalSince(next)) < 1
+        }
+        return Dictionary(grouping: eligible, by: { RecordingSource($0.provenance) }).flatMap { source, records in
+            Dictionary(grouping: records, by: { history.day($0.startAt) }).compactMap { day, rows in
+                // When a source recomputes a canonical value, take its newest replacement. Tied
+                // replacements with different values are ambiguous and cannot become a reading.
+                guard let latest = rows.map(\.updatedAt).max() else { return nil }
+                let values = Set(rows.filter { $0.updatedAt == latest }.map(\.value))
+                guard values.count == 1, let value = values.first else { return nil }
+                return DailyReading(point: KnowledgePoint(date: day, value: value), source: source)
+            }
+        }
+    }
+
+    private static func breathingReadings(_ rows: [IntervalRecord], nights: [Night]) -> [DailyReading] {
+        // FakeHealthStore provides one aggregate over its exact sleep window. For other sources
+        // include only observations wholly inside the same source/device's recorded sleep session.
+        // Group within the night so a heavily sampled night contributes the same as a quiet one.
+        nights.compactMap { night in
+            let matching = rows.filter { row in
+                row.value > 0 && row.aggregation == .mean && row.endAt >= row.startAt
+                    && RecordingSource(row.provenance) == night.source
+                    && night.sessions.contains { row.startAt >= $0.startAt && row.startAt < $0.endAt && row.endAt <= $0.endAt }
+            }
+            let readings = Dictionary(grouping: matching, by: \.startAt).compactMap { _, rows -> Double? in
+                let values = Set(rows.map(\.value))
+                return values.count == 1 ? values.first : nil
+            }
+            guard !readings.isEmpty else { return nil }
+            return DailyReading(point: .init(date: night.day, value: CorrelationMath.median(readings)), source: night.source)
+        }
+    }
+
+    private static let minutes = LocalizedString(en: "min", ar: "دقيقة")
+    private static let bpm = LocalizedString(en: "bpm", ar: "نبضة/دقيقة")
+    private static let recent = LocalizedString(en: "7-day window", ar: "نافذة من ٧ أيام")
+    private static let past = LocalizedString(en: "Previous 28 days", ar: "الأيام الـ٢٨ السابقة")
+
+    private struct Rule {
+        let id: String
+        let rank: Int
+        let topic: KnowledgeTopic
+        let title: LocalizedString
+        let unit: LocalizedString
+        let minimumDifference: Double
+        var minimumRelativeDifference: Double = 0
+        var fractionalDigits: Int = 0
+        let context: LocalizedString
+        let increase: LocalizedString
+        let decrease: LocalizedString
+    }
+
+    static func build(history: History, nights: [Night], intervals: [String: [IntervalRecord]],
+                      sourceNames: [String: String], awakeVisible: Bool = true) -> [KnowledgeCard] {
+        var cards: [KnowledgeCard] = []
+        let sleepLength = nights.map { DailyReading(point: .init(date: $0.day, value: $0.minutes), source: $0.source) }
+        let awake = nights.compactMap { night in
+            night.awake.map { DailyReading(point: .init(date: night.day, value: $0), source: night.source) }
+        }
+        let pulse = intervalReadings(intervals[MetricID.restingHeartRate] ?? [], history: history, fullDay: false)
+        let steps = intervalReadings(intervals[MetricID.steps] ?? [], history: history, fullDay: true)
+        let floors = intervalReadings(intervals[MetricID.floors] ?? [], history: history, fullDay: true)
+        let breathing = breathingReadings(intervals[MetricID.respiratoryRate] ?? [], nights: nights)
+
+        if var sleep = trend(sleepRule, readings: sleepLength, windows: history.windows, names: sourceNames) {
+            if let evidence = sleep.evidence,
+               let note = timingNote(evidence: evidence, nights: nights) {
+                sleep = KnowledgeCard(id: sleep.id, topic: sleep.topic, rank: sleep.rank, title: sleep.title,
+                    summary: .init(en: sleep.summary.en + " " + note.en, ar: sleep.summary.ar + " " + note.ar),
+                    evidence: evidence)
+            }
+            cards.append(sleep)
+        }
+        for (rule, readings) in [(restingPulseRule, pulse), (breathingRule, breathing), (walkRule, steps),
+                                 (awakeRule, awakeVisible ? awake : []), (floorsRule, floors)] {
+            if let card = trend(rule, readings: readings, windows: history.windows, names: sourceNames) {
+                cards.append(card)
+            }
+        }
+        let earlierSteps = steps.map { reading in
+            let nextDay = DayAttribution.addingDays(1, to: reading.point.date, tz: history.timeZone)
+            return DailyReading(point: .init(date: nextDay, value: reading.point.value), source: reading.source)
+        }
+        for (rule, exposure) in [(sleepPulseRule, sleepLength), (movementPulseRule, earlierSteps)] {
+            if let card = matchedPulse(rule, exposure: exposure, outcome: pulse, history: history, names: sourceNames) {
+                cards.append(card)
+            }
+        }
+        return cards.sorted { $0.rank < $1.rank }
+    }
+
+    private static func trend(_ rule: Rule, readings: [DailyReading], windows: [Window],
+                              names: [String: String]) -> KnowledgeCard? {
+        let bySource = Dictionary(grouping: readings, by: \.source)
+        let sources = bySource.keys.sorted {
+            let lhs = bySource[$0]?.count ?? 0
+            let rhs = bySource[$1]?.count ?? 0
+            return lhs == rhs ? $0.sortKey < $1.sortKey : lhs > rhs
+        }
+        for window in windows {
+            for source in sources {
+                let points = (bySource[source] ?? []).map(\.point)
+                let current = KnowledgeGroup(label: recent, points: points.filter { $0.date >= window.recentStart && $0.date < window.end })
+                let comparison = KnowledgeGroup(label: past, points: points.filter { $0.date >= window.baselineStart && $0.date < window.recentStart })
+                guard comparison.points.count >= 18,
+                      let evidence = KnowledgeComparison.evidence(current: current, comparison: comparison,
+                          unit: rule.unit, source: source.label(names: names), context: rule.context,
+                          minimumPerGroup: 5, strongPerGroup: 7),
+                      let currentValue = evidence.current.median, let previousValue = evidence.comparison.median else { continue }
+                let delta = currentValue - previousValue
+                let substantial = max(rule.minimumDifference, abs(previousValue) * rule.minimumRelativeDifference)
+                guard abs(delta) >= substantial else { continue }
+                let summary = (delta > 0 ? rule.increase : rule.decrease)
+                return KnowledgeCard(id: rule.id, topic: rule.topic, rank: rule.rank, title: rule.title,
+                                     summary: inserting(delta: abs(delta), digits: rule.fractionalDigits, into: summary),
+                                     evidence: evidence)
+            }
+        }
+        return nil
+    }
+
+    private static func timingNote(evidence: KnowledgeEvidence, nights: [Night]) -> LocalizedString? {
+        let current = Set(evidence.current.points.map(\.date))
+        let past = Set(evidence.comparison.points.map(\.date))
+        func endpoints(_ days: Set<Date>) -> (onset: Double, waking: Double)? {
+            let pairs = nights.filter { days.contains($0.day) }.compactMap { night -> (Double, Double)? in
+                guard let onset = night.onset, let waking = night.waking else { return nil }
+                return (onset, waking)
+            }
+            guard pairs.count >= max(5, (4 * days.count + 4) / 5) else { return nil }
+            return (CorrelationMath.median(pairs.map { $0.0 }), CorrelationMath.median(pairs.map { $0.1 }))
+        }
+        guard let recent = endpoints(current), let prior = endpoints(past),
+              let currentDuration = evidence.current.median, let priorDuration = evidence.comparison.median else { return nil }
+        let onset = recent.onset - prior.onset
+        let waking = recent.waking - prior.waking
+        let amount = max(abs(onset), abs(waking))
+        let durationGain = currentDuration > priorDuration
+        let favorsDuration = abs(onset) >= abs(waking) ? (onset < 0) == durationGain : (waking > 0) == durationGain
+        guard amount >= 15, favorsDuration, abs(abs(onset) - abs(waking)) >= 10 else { return nil }
+        let sentence: LocalizedString
+        if abs(onset) >= abs(waking) {
+            sentence = onset > 0
+                ? .init(en: "Recorded sleep began {n} min later.", ar: "بدأ نومك المسجّل متأخرًا بـ{n} دقيقة.")
+                : .init(en: "Recorded sleep began {n} min earlier.", ar: "بدأ نومك المسجّل أبكر بـ{n} دقيقة.")
+        } else {
+            sentence = waking > 0
+                ? .init(en: "Recorded sleep ended {n} min later.", ar: "انتهى نومك المسجّل متأخرًا بـ{n} دقيقة.")
+                : .init(en: "Recorded sleep ended {n} min earlier.", ar: "انتهى نومك المسجّل أبكر بـ{n} دقيقة.")
+        }
+        return inserting(delta: amount, digits: 0, into: sentence)
+    }
+
+    private struct ExposureRule {
+        let id: String
+        let rank: Int
+        let title: LocalizedString
+        let labels: (lower: LocalizedString, higher: LocalizedString)
+        let difference: Double
+        let context: LocalizedString
+        let increase: LocalizedString
+        let decrease: LocalizedString
+    }
+
+    private struct SourcePair: Hashable {
+        let exposure: RecordingSource
+        let outcome: RecordingSource
+
+        var sortKey: String { "\(exposure.sortKey)|\(outcome.sortKey)" }
+
+        func label(names: [String: String]) -> LocalizedString {
+            let first = outcome.label(names: names)
+            let second = exposure.label(names: names)
+            return first.en == second.en ? first : .init(en: "\(first.en), \(second.en)", ar: "\(first.ar)، \(second.ar)")
+        }
+    }
+
+    private static func matchedPulse(_ rule: ExposureRule, exposure: [DailyReading], outcome: [DailyReading],
+                                     history: History, names: [String: String]) -> KnowledgeCard? {
+        struct Observation {
+            let exposure: DailyReading
+            let pulse: DailyReading
+        }
+        // One independent outcome per recorded day. Both source/device identities remain
+        // fixed across groups. Match nearby instances of the same weekday without replacement.
+        let pulses = Dictionary(grouping: outcome, by: { $0.point.date })
+        let cohorts = Dictionary(grouping: exposure.flatMap { exposure in
+            (pulses[exposure.point.date] ?? []).map { Observation(exposure: exposure, pulse: $0) }
+        }, by: { SourcePair(exposure: $0.exposure.source, outcome: $0.pulse.source) })
+        let ranked = cohorts.keys.sorted {
+            let first = cohorts[$0]?.count ?? 0
+            let second = cohorts[$1]?.count ?? 0
+            return first == second ? $0.sortKey < $1.sortKey : first > second
+        }
+        let calendar = history.calendar
+        for sources in ranked {
+            guard let records = cohorts[sources], records.count >= 16 else { continue }
+            let sorted = records.sorted {
+                let a = $0.exposure.point
+                let b = $1.exposure.point
+                return a.value == b.value ? a.date < b.date : a.value < b.value
+            }
+            let count = sorted.count / 3
+            var candidates = Array(sorted.suffix(count))
+            var lower: [KnowledgePoint] = []
+            var higher: [KnowledgePoint] = []
+            for observation in sorted.prefix(count) {
+                let reference = observation.exposure.point
+                let weekday = calendar.component(.weekday, from: reference.date)
+                let eligible = candidates.indices.filter { index in
+                    let candidate = candidates[index].exposure.point
+                    let gap = abs(calendar.dateComponents([.day], from: reference.date, to: candidate.date).day ?? 99)
+                    return calendar.component(.weekday, from: candidate.date) == weekday
+                        && candidate.value - reference.value >= rule.difference && gap <= 21
+                }
+                guard let match = eligible.min(by: {
+                    let lhs = candidates[$0].exposure.point.date
+                    let rhs = candidates[$1].exposure.point.date
+                    let ld = abs(lhs.timeIntervalSince(reference.date))
+                    let rd = abs(rhs.timeIntervalSince(reference.date))
+                    return ld == rd ? lhs < rhs : ld < rd
+                }) else { continue }
+                lower.append(observation.pulse.point)
+                higher.append(candidates.remove(at: match).pulse.point)
+            }
+            let differences = zip(lower, higher).map { $0.value - $1.value }
+            let pairedDelta = CorrelationMath.median(differences)
+            guard abs(pairedDelta) >= 2,
+                  differences.filter({ pairedDelta > 0 ? $0 > 0 : $0 < 0 }).count * 3 >= differences.count * 2,
+                  let evidence = KnowledgeComparison.evidence(
+                    current: .init(label: rule.labels.lower, points: lower),
+                    comparison: .init(label: rule.labels.higher, points: higher),
+                    unit: bpm, source: sources.label(names: names), context: rule.context,
+                    minimumPerGroup: 5, strongPerGroup: 8),
+                  let lowerExposure = evidence.current.median, let higherExposure = evidence.comparison.median,
+                  abs(lowerExposure - higherExposure) >= 2,
+                  (lowerExposure > higherExposure) == (pairedDelta > 0) else { continue }
+            let delta = lowerExposure - higherExposure
+            return KnowledgeCard(id: rule.id, topic: .heart, rank: rule.rank, title: rule.title,
+                summary: inserting(delta: abs(delta), digits: 0, into: delta > 0 ? rule.increase : rule.decrease),
+                evidence: evidence)
+        }
+        return nil
+    }
+
+    private static func inserting(delta: Double, digits: Int, into template: LocalizedString) -> LocalizedString {
+        let style = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(digits))
+        return .init(en: template.en.replacingOccurrences(of: "{n}", with: delta.formatted(style.locale(AppLanguage.en.locale))),
+                     ar: template.ar.replacingOccurrences(of: "{n}", with: delta.formatted(style.locale(AppLanguage.ar.locale))))
+    }
+
+    private static let sleepPulseRule = ExposureRule(
+        id: "general.pulse-after-short-sleep", rank: 24,
+        title: .init(en: "Your pulse after shorter sleep", ar: "نبضك بعد نوم أقصر"),
+        labels: (.init(en: "After shorter sleep", ar: "بعد نوم أقصر"),
+                 .init(en: "After longer sleep", ar: "بعد نوم أطول")),
+        difference: 30,
+        context: .init(en: "Badan paired nearby instances of the same weekday with at least 30 minutes of recorded sleep difference. Other factors can also affect pulse.",
+                       ar: "قارن بدن أيامًا متقاربة من اليوم نفسه في الأسبوع بفارق ٣٠ دقيقة على الأقل في النوم المسجّل. قد تؤثر عوامل أخرى في النبض."),
+        increase: .init(en: "Your resting pulse was typically {n} bpm higher after shorter nights in the matched days.",
+                        ar: "كان نبض الراحة عادة أعلى بـ{n} نبضة/دقيقة بعد الليالي الأقصر في الأيام المقارنة."),
+        decrease: .init(en: "Your resting pulse was typically {n} bpm lower after shorter nights in the matched days.",
+                        ar: "كان نبض الراحة عادة أقل بـ{n} نبضة/دقيقة بعد الليالي الأقصر في الأيام المقارنة."))
+    private static let movementPulseRule = ExposureRule(
+        id: "general.steps-and-pulse", rank: 2,
+        title: .init(en: "Your steps and next-day pulse", ar: "خطواتك ونبضك في اليوم التالي"),
+        labels: (.init(en: "After fewer steps", ar: "بعد خطوات أقل"),
+                 .init(en: "After more steps", ar: "بعد خطوات أكثر")),
+        difference: 1500,
+        context: .init(en: "Badan paired nearby instances of the same weekday. Recorded step counts on the day before each pulse reading differed by at least 1,500. Device wear and other routines can influence the pattern.",
+                       ar: "قارن بدن أيامًا متقاربة من اليوم نفسه في الأسبوع. كان الفرق بين إجمالي الخطوات المسجّل في اليوم السابق لكل قراءة نبض ١٥٠٠ خطوة على الأقل. قد يؤثر ارتداء الجهاز والروتين اليومي في هذا النمط."),
+        increase: .init(en: "Your next-day resting pulse was typically {n} bpm higher after days with fewer recorded steps.",
+                        ar: "كان نبض الراحة في اليوم التالي عادة أعلى بـ{n} نبضة/دقيقة بعد أيام سجّلت فيها خطوات أقل."),
+        decrease: .init(en: "Your next-day resting pulse was typically {n} bpm lower after days with fewer recorded steps.",
+                        ar: "كان نبض الراحة في اليوم التالي عادة أقل بـ{n} نبضة/دقيقة بعد أيام سجّلت فيها خطوات أقل."))
+
+    private static let sleepRule = Rule(
+        id: "general.sleep-duration", rank: 1, topic: .sleep,
+        title: .init(en: "How your sleep changed", ar: "كيف تغيّر نومك"),
+        unit: minutes, minimumDifference: 25,
+        context: .init(en: "Each point totals recorded primary sleep ending that day. Timing uses recorded sleep stages when enough were available.",
+                       ar: "تمثل كل نقطة مجموع النوم الرئيسي المسجّل الذي انتهى في ذلك اليوم. يعتمد التوقيت على مراحل النوم عندما تتوفر بقدر كافٍ."),
+        increase: .init(en: "Your median sleep was {n} min longer in this seven-day window than in the previous 28 days.",
+                        ar: "كان وسيط مدة نومك أطول بـ{n} دقيقة في هذه الأيام السبعة مقارنةً بالأيام الـ٢٨ السابقة."),
+        decrease: .init(en: "Your median sleep was {n} min shorter in this seven-day window than in the previous 28 days.",
+                        ar: "كان وسيط مدة نومك أقصر بـ{n} دقيقة في هذه الأيام السبعة مقارنةً بالأيام الـ٢٨ السابقة."))
+    private static let restingPulseRule = Rule(
+        id: "general.resting-pulse", rank: 3, topic: .heart,
+        title: .init(en: "Your resting pulse over time", ar: "نبضك في الراحة مع مرور الوقت"),
+        unit: bpm, minimumDifference: 3,
+        context: .init(en: "This compares daily resting pulse from the same source. Sleep changes, illness and activity can all affect the readings.",
+                       ar: "تقارن البطاقة نبض الراحة اليومي من المصدر نفسه. قد تؤثر تغيّرات النوم والمرض والنشاط في القراءات."),
+        increase: .init(en: "Your median resting pulse was {n} bpm higher in this seven-day window.",
+                        ar: "كان وسيط نبض الراحة أعلى بـ{n} نبضة/دقيقة في هذه الأيام السبعة."),
+        decrease: .init(en: "Your median resting pulse was {n} bpm lower in this seven-day window.",
+                        ar: "كان وسيط نبض الراحة أقل بـ{n} نبضة/دقيقة في هذه الأيام السبعة."))
+    private static let breathingRule = Rule(
+        id: "general.breathing-during-sleep", rank: 6, topic: .breathing,
+        title: .init(en: "Your breathing during sleep", ar: "تنفسك أثناء النوم"),
+        unit: .init(en: "breaths/min", ar: "نفس/دقيقة"), minimumDifference: 0.6, fractionalDigits: 1,
+        context: .init(en: "Each night contributes the median of its recorded breathing readings during a sleep session. Nights without matching sleep and breathing records are absent.",
+                       ar: "تمثل كل ليلة وسيط قراءات التنفس خلال فترة نوم مسجّلة. تُستبعد الليالي التي لا تتطابق فيها سجلات النوم والتنفس."),
+        increase: .init(en: "You recorded {n} more breaths per minute during sleep in this seven-day window.",
+                        ar: "سجّلت أثناء النوم زيادة قدرها {n} نفس/دقيقة في هذه الأيام السبعة."),
+        decrease: .init(en: "You recorded {n} fewer breaths per minute during sleep in this seven-day window.",
+                        ar: "سجّلت أثناء النوم انخفاضًا قدره {n} نفس/دقيقة في هذه الأيام السبعة."))
+    private static let walkRule = Rule(
+        id: "general.recorded-steps", rank: 16, topic: .movement,
+        title: .init(en: "A shift in your daily steps", ar: "تغيّر في خطواتك اليومية"),
+        unit: .init(en: "steps", ar: "خطوة"), minimumDifference: 600, minimumRelativeDifference: 0.08,
+        context: .init(en: "The comparison uses recorded daily totals. Carrying your phone or wearing your watch differently can change those totals.",
+                       ar: "تستخدم المقارنة إجمالي الخطوات المسجّلة لكل يوم. قد يتغير الإجمالي إذا تغيّرت طريقة حمل الهاتف أو ارتداء الساعة."),
+        increase: .init(en: "You recorded {n} more steps on a typical day in this seven-day window.",
+                        ar: "سجّلت {n} خطوة إضافية في اليوم المعتاد خلال هذه الأيام السبعة."),
+        decrease: .init(en: "You recorded {n} fewer steps on a typical day in this seven-day window.",
+                        ar: "سجّلت {n} خطوة أقل في اليوم المعتاد خلال هذه الأيام السبعة."))
+    private static let awakeRule = Rule(
+        id: "general.awake-during-sleep", rank: 19, topic: .sleep,
+        title: .init(en: "Time awake during sleep", ar: "وقت الاستيقاظ أثناء النوم"),
+        unit: minutes, minimumDifference: 10,
+        context: .init(en: "This uses time marked awake between the first and last recorded sleep stages. It uses only nights with enough stage coverage.",
+                       ar: "تحسب البطاقة وقت اليقظة بين أول مرحلة نوم مسجّلة وآخرها، وتستخدم فقط الليالي التي تتوفر فيها مراحل نوم كافية."),
+        increase: .init(en: "Your device recorded {n} more minutes awake per typical night in this seven-day window.",
+                        ar: "سجّل جهازك {n} دقيقة يقظة إضافية في الليلة المعتادة خلال هذه الأيام السبعة."),
+        decrease: .init(en: "Your device recorded {n} fewer minutes awake per typical night in this seven-day window.",
+                        ar: "سجّل جهازك {n} دقيقة يقظة أقل في الليلة المعتادة خلال هذه الأيام السبعة."))
+    private static let floorsRule = Rule(
+        id: "general.flights-climbed", rank: 34, topic: .movement,
+        title: .init(en: "A change in stairs climbed", ar: "تغيّر في صعود الدرج"),
+        unit: .init(en: "flights", ar: "مجموعات درج"), minimumDifference: 2, minimumRelativeDifference: 0.2,
+        context: .init(en: "This compares days with recorded climbs. Where you carry your device can affect the total.",
+                       ar: "تقارن البطاقة الأيام التي سُجّل فيها صعود الدرج. قد يؤثر موضع حمل الجهاز في الإجمالي."),
+        increase: .init(en: "On days with recorded climbs, you climbed {n} more flights on a typical day in this window.",
+                        ar: "في الأيام التي سُجّل فيها صعود الدرج، زاد المعتاد لك بمقدار {n} خلال هذه الفترة."),
+        decrease: .init(en: "On days with recorded climbs, you climbed {n} fewer flights on a typical day in this window.",
+                        ar: "في الأيام التي سُجّل فيها صعود الدرج، قلّ المعتاد لك بمقدار {n} خلال هذه الفترة."))
+}
