@@ -1,0 +1,164 @@
+import Foundation
+
+/// Chat selects from the same visible cards as the deck. Each answer carries a card reference
+/// instead of a snapshot so hidden or unavailable records cannot reappear in earlier replies.
+enum LocalHealthChat {
+    static let questionLimit = 480
+    static let turnLimit = 12
+
+    enum Section: String, Sendable {
+        case overview, meaning, evidence
+    }
+
+    enum Answer: Equatable, Sendable {
+        case card(String, Section)
+        case noComparison(KnowledgeTopic)
+        case needsTopic
+        case care
+        case urgent
+
+        var cardID: String? {
+            if case .card(let id, _) = self { return id }
+            return nil
+        }
+    }
+
+    struct ModelRoute: Sendable {
+        let topic: KnowledgeTopic
+        let section: Section
+    }
+
+    static func trimmedQuestion(_ input: String) -> String {
+        String(input.prefix(questionLimit)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Returns nil when a less obvious phrasing could benefit from on-device topic routing.
+    static func knownAnswer(to question: String, cards: [KnowledgeCard], previousID: String?) -> Answer? {
+        let query = normalized(question)
+        if let safety = safetyAnswer(query) { return safety }
+
+        let section = requestedSection(query)
+        let topics = KnowledgeTopic.allCases.filter { includesAny(query, keywords[$0] ?? []) }
+        if !topics.isEmpty {
+            return pick(cards: cards, topics: topics, query: query, section: section)
+                .map { .card($0.id, section) } ?? .noComparison(topics[0])
+        }
+        if section != .overview, let previousID, cards.contains(where: { $0.id == previousID }) {
+            return .card(previousID, section)
+        }
+        if includesAny(query, overviewPhrases) {
+            guard let first = cards.first(where: { $0.evidence != nil }) ?? cards.first else { return .needsTopic }
+            return .card(first.id, section)
+        }
+        return nil
+    }
+
+    static func modelAnswer(_ route: ModelRoute?, question: String, cards: [KnowledgeCard]) -> Answer {
+        let query = normalized(question)
+        if let safety = safetyAnswer(query) { return safety }
+        guard let route,
+              let card = pick(cards: cards, topics: [route.topic], query: query, section: route.section) else {
+            return .needsTopic
+        }
+        return .card(card.id, route.section)
+    }
+
+    static func prompt(for topic: KnowledgeTopic) -> LocalizedString {
+        switch topic {
+        case .sleep: .init(en: "What changed in my sleep?", ar: "ما الذي تغيّر في نومي؟")
+        case .movement: .init(en: "How has my movement changed?", ar: "كيف تغيّرت حركتي؟")
+        case .heart: .init(en: "What do my pulse readings show?", ar: "ماذا تُظهر قراءات نبضي؟")
+        case .breathing: .init(en: "What changed in my breathing?", ar: "ما الذي تغيّر في تنفّسي؟")
+        case .medication: .init(en: "What do my medication logs show?", ar: "ماذا تُظهر سجلات أدويتي؟")
+        case .symptoms: .init(en: "What patterns are in my symptom logs?", ar: "ما الأنماط في سجلات أعراضي؟")
+        case .cycle: .init(en: "What changed around my cycle?", ar: "ما الذي تغيّر في فترة دورتي؟")
+        case .illness: .init(en: "What does my recovery history show?", ar: "ماذا يُظهر سجل تعافيي؟")
+        }
+    }
+
+    static func topics(in cards: [KnowledgeCard]) -> [KnowledgeTopic] {
+        var topics: [KnowledgeTopic] = []
+        for card in cards where !topics.contains(card.topic) { topics.append(card.topic) }
+        return topics
+    }
+
+    private static func pick(cards: [KnowledgeCard], topics: [KnowledgeTopic],
+                             query: String, section: Section) -> KnowledgeCard? {
+        let words: [Substring] = query.split(separator: " ")
+        let queryTokens = Set(words.filter { $0.count >= 3 })
+        let candidates = cards.enumerated().filter { topics.contains($0.element.topic) }
+        func score(_ card: KnowledgeCard) -> Int {
+            let title = normalized(card.title.en + " " + card.title.ar)
+            let titleTokens = Set(title.split(separator: " "))
+            let sharedWords = queryTokens.intersection(titleTokens).count
+            let context = section == .meaning && card.bodyContext != nil ? 2 : 0
+            return (card.evidence != nil ? 12 : 0) + sharedWords * 2 + context
+        }
+        return candidates.max { lhs, rhs in
+            let left = score(lhs.element)
+            let right = score(rhs.element)
+            return left == right ? lhs.offset > rhs.offset : left < right
+        }?.element
+    }
+
+    private static func requestedSection(_ query: String) -> Section {
+        if includesAny(query, ["evidence", "show the data", "how many", "sample size", "source", "dates",
+                               "الأدلة", "البيانات", "كم", "المصدر", "التواريخ", "العينة"]) { return .evidence }
+        if includesAny(query, ["why", "what does that mean", "what might", "why did", "look for",
+                               "لماذا", "ما معنى", "ما السبب", "ماذا يعني", "ما الذي أتابعه"]) { return .meaning }
+        return .overview
+    }
+
+    private static func safetyAnswer(_ query: String) -> Answer? {
+        if includesAny(query, emergencyPhrases) { return .urgent }
+        if includesAny(query, carePhrases) { return .care }
+        return nil
+    }
+
+    private static func normalized(_ input: String) -> String {
+        input.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US"))
+            .replacingOccurrences(of: "ـ", with: "")
+            .components(separatedBy: CharacterSet.letters.union(.decimalDigits).inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private static func includesAny(_ query: String, _ features: [String]) -> Bool {
+        let padded = " " + query + " "
+        return features.contains { padded.contains(" " + normalized($0) + " ") }
+    }
+
+    private static let keywords: [KnowledgeTopic: [String]] = [
+        .sleep: ["sleep", "sleeping", "slept", "bedtime", "asleep", "wake", "woke", "nap",
+                 "نوم", "نومي", "النوم", "أنام", "أسهر", "السهر", "استيقاظ", "غفوة"],
+        .movement: ["steps", "walking", "walked", "movement", "exercise", "activity", "training", "stairs", "fitness",
+                    "خطواتي", "الخطوات", "المشي", "حركتي", "الحركة", "نشاطي", "التمرين", "رياضة", "درج"],
+        .heart: ["pulse", "heart rate", "heart", "hrv", "resting rate", "نبض", "نبضي", "النبض", "القلب", "نبضات"],
+        .breathing: ["breathing", "respiratory", "breaths", "تنفسي", "التنفس", "تنفس", "أنفاس"],
+        .medication: ["medication", "medications", "dose", "meds", "دواء", "أدويتي", "الأدوية", "جرعتي", "الجرعة"],
+        .symptoms: ["symptom", "symptoms", "fatigue", "tired", "cough", "أعراض", "أعراضي", "التعب", "تعب", "السعال"],
+        .cycle: ["cycle", "period", "menstrual", "دورتي", "الدورة", "الحيض"],
+        .illness: ["recovery", "recovering", "illness", "unwell", "تعافيي", "التعافي", "المرض", "مريض"]
+    ]
+
+    private static let overviewPhrases = [
+        "my patterns", "my health history", "what patterns stand out", "show my trends",
+        "أنماطي", "سجلي الصحي", "ما الأنماط البارزة", "اعرض اتجاهاتي"
+    ]
+
+    private static let emergencyPhrases = [
+        "chest pain", "chest pressure", "can't breathe", "cannot breathe", "severe shortness of breath",
+        "passed out", "unconscious", "overdosed", "took an overdose", "kill myself", "end my life",
+        "ألم في الصدر", "بألم في الصدر", "ألم الصدر", "ضغط في الصدر", "لا أستطيع التنفس", "ضيق تنفس شديد",
+        "فقد الوعي", "فقدت الوعي", "جرعة زائدة", "أقتل نفسي", "أنهي حياتي"
+    ]
+
+    private static let carePhrases = [
+        "diagnose", "my diagnosis", "do i have", "am i sick", "is it safe", "how do i treat",
+        "should i take", "should i stop", "can i stop", "can i take", "how much should i take",
+        "double my dose", "double the dose", "skip my dose", "change my dose", "change my medication",
+        "increase my dose", "decrease my dose", "prescribe",
+        "شخصني", "تشخيص", "هل لدي", "هل أنا مريض", "هل آخذ", "هل أوقف", "هل أتناول",
+        "أزيد الجرعة", "أقلل الجرعة", "أغير الجرعة", "كم آخذ", "كيف أعالج"
+    ]
+}
