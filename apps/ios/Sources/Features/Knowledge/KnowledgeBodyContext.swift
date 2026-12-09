@@ -185,11 +185,14 @@ enum KnowledgeBodyInterpretation {
         let secondaryChange = current - previous
         guard abs(secondaryChange) >= signal.threshold else { return nil }
         switch (cardID, signal) {
-        case ("general.sleep-duration", .pulse), ("B001", .pulse):
+        case ("general.sleep-duration", .pulse), ("general.weekend-sleep-duration", .pulse),
+             ("general.steps-and-following-sleep", .pulse), ("general.workout-time-and-sleep", .pulse), ("B001", .pulse):
             guard !increased, secondaryChange > 0 else { return nil }
             return .init(en: "Shorter sleep and faster resting pulse occurred together on days with both readings. See if the pattern repeats.",
                          ar: "تزامن النوم الأقصر وارتفاع نبض الراحة في الأيام التي تتوفر فيها القراءتان. راقب ما إذا كان النمط يتكرر.")
-        case ("general.resting-pulse", .breathing), ("general.breathing-during-sleep", .pulse), ("B015", .breathing):
+        case ("general.resting-pulse", .breathing), ("general.weekend-resting-pulse", .breathing),
+             ("general.breathing-during-sleep", .pulse), ("general.sleep-duration-and-breathing", .pulse),
+             ("B015", .breathing):
             guard increased == (secondaryChange > 0) else { return nil }
             return .init(en: "Both readings changed in the same direction. Look for a shared change, such as a different sleep routine or a period when you felt unwell.",
                          ar: "تغيّرت القراءتان في الاتجاه نفسه. ابحث عن تغيّر مشترك مثل اختلاف روتين النوم أو فترة شعرت فيها بالتوعّك.")
@@ -209,8 +212,12 @@ enum KnowledgeBodyInterpretation {
             return .init(en: "Your ratings suggest you felt similarly tired in both groups. Sleep duration tells only part of that story.",
                          ar: "تشير تقييماتك إلى أن التعب كان متقاربًا في المجموعتين. تصف مدة النوم جزءًا فقط من الصورة.")
         }
-        let lessRest = cardID == "general.awake-during-sleep" || cardID == "B004"
-            ? primaryIncreased : cardID == "general.pulse-after-short-sleep" || !primaryIncreased
+        let lessRest: Bool
+        switch cardID {
+        case "general.awake-during-sleep", "B004": lessRest = primaryIncreased
+        case "general.pulse-after-short-sleep", "general.sleep-and-waking-day-steps": lessRest = true
+        default: lessRest = !primaryIncreased
+        }
         if (change > 0) == lessRest {
             return .init(en: "Your ratings moved in the expected direction. The differences in sleep may be one part of how tired you felt.",
                          ar: "تغيّرت تقييماتك في الاتجاه المتوقع. قد تكون فروق النوم أحد العوامل المرتبطة بمقدار التعب الذي شعرت به.")
@@ -233,7 +240,8 @@ enum KnowledgeBodyInterpretation {
 
     private static func rule(for id: String, increased: Bool) -> Rule? {
         switch id {
-        case "general.sleep-duration", "B001":
+        case "general.sleep-duration", "general.weekend-sleep-duration", "general.steps-and-following-sleep",
+             "general.workout-time-and-sleep", "B001":
             let meaning = increased
                 ? LocalizedString(en: "More time asleep can help you feel more alert the next day. How often you woke can also matter.",
                                   ar: "قد يساعدك النوم مدة أطول على الشعور بيقظة أكبر في اليوم التالي. وقد يؤثر عدد مرات الاستيقاظ أيضًا.")
@@ -251,29 +259,43 @@ enum KnowledgeBodyInterpretation {
                 : .init(en: "More continuous sleep may feel more refreshing when you wake up.",
                         ar: "قد يجعلك النوم الأكثر استمرارية تشعر براحة أكبر عند الاستيقاظ.")
             return .init(meaning: meaning, followUp: checkAlertness, signals: [.fatigue, .sleep], sourceURL: sleepSource)
-        case "general.resting-pulse", "general.pulse-after-short-sleep", "general.steps-and-pulse", "B015":
+        case "general.resting-pulse", "general.pulse-after-short-sleep", "general.steps-and-pulse",
+             "general.weekend-resting-pulse", "general.workout-time-and-next-day-pulse",
+             "general.awake-minutes-and-resting-pulse", "B015":
             let meaning = LocalizedString(
                 en: "Resting pulse reflects how fast your heart was beating at rest. Sleep, recent activity, and illness can all play a part.",
                 ar: "يعكس نبض الراحة سرعة ضربات قلبك أثناء الراحة. قد يسهم النوم والنشاط الأخير والمرض في تغيّره.")
             let signals: [Signal]
             switch id {
             case "general.pulse-after-short-sleep": signals = [.fatigue, .breathing]
-            case "general.steps-and-pulse": signals = [.sleep]
+            case "general.steps-and-pulse", "general.workout-time-and-next-day-pulse",
+                 "general.awake-minutes-and-resting-pulse": signals = [.sleep]
             case "B015": signals = [.breathing]
             default: signals = [.breathing, .sleep]
             }
             return .init(meaning: meaning, followUp: checkRoutine, signals: signals, sourceURL: pulseSource)
-        case "general.breathing-during-sleep":
+        case "general.breathing-during-sleep", "general.sleep-duration-and-breathing":
             return .init(meaning: .init(en: "Your breathing pace during sleep can shift with changes such as illness or sleeping at a different elevation.",
                                         ar: "قد تتغيّر وتيرة تنفّسك أثناء النوم مع المرض أو النوم على ارتفاع مختلف."),
                          followUp: checkRoutine, signals: [.pulse], sourceURL: vitalsSource)
-        case "general.recorded-steps", "general.flights-climbed":
+        case "general.recorded-steps", "general.flights-climbed", "general.walk-run-distance", "general.weekend-steps":
             return .init(meaning: .init(en: "Walking and climbing ask your legs to do work and your heart to deliver blood to those muscles.",
                                         ar: "يحتاج المشي وصعود الدرج إلى عمل عضلات ساقيك وإيصال الدم إليها من قلبك."),
                          followUp: .init(en: "Compare similar days to see whether your movement and resting pulse changed together.",
                                          ar: "قارن أيامًا متشابهة لمعرفة إن كانت حركتك ونبض راحتك قد تغيّرا معًا."),
                          signals: id == "general.flights-climbed" ? [.steps, .pulse] : [.pulse], sourceURL: pulseSource)
-        case "general.sleep-start-consistency":
+        case "general.exercise-minutes", "general.logged-workout-duration":
+            return .init(meaning: .init(en: "Active muscles need more oxygen during exercise. The duration tells you how long you moved, while intensity also changes the effort your body feels.",
+                                        ar: "تحتاج العضلات النشطة إلى أكسجين أكثر أثناء التمرين. توضّح المدة كم تحرّكت، وتؤثر الشدة أيضًا في مقدار الجهد الذي تشعر به."),
+                         followUp: .init(en: "Look at days with similar workouts to see whether your sleep or resting pulse shifted as well.",
+                                         ar: "انظر إلى الأيام ذات التمارين المتشابهة لمعرفة إن كان نومك أو نبض راحتك قد تغيّر أيضًا."),
+                         signals: [.pulse, .sleep], sourceURL: pulseSource)
+        case "general.sleep-and-waking-day-steps":
+            return .init(meaning: .init(en: "Shorter sleep can affect daytime alertness. Changes in recorded steps can also reflect what you had planned that day.",
+                                        ar: "قد يؤثر النوم الأقصر في اليقظة نهارًا. وقد تعكس الخطوات المسجّلة أيضًا ما كان مخطّطًا لذلك اليوم."),
+                         followUp: checkAlertness, signals: [.fatigue, .pulse], sourceURL: sleepSource)
+        case "general.sleep-start-consistency", "general.sleep-end-consistency", "general.sleep-onset-shift",
+             "general.sleep-end-shift", "general.weekend-wake-time":
             return .init(meaning: .init(en: "A steadier sleep schedule can help your body anticipate when to wind down and when to wake.",
                                         ar: "قد يساعد انتظام مواعيد النوم جسمك على توقّع وقت الاسترخاء ووقت الاستيقاظ."),
                          followUp: checkAlertness, signals: [.sleep], sourceURL: sleepSource)
