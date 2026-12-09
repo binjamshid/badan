@@ -94,6 +94,12 @@ enum TailoredKnowledgeCards {
         let minutesFromSchedule: Double
     }
 
+    private struct CycleComparison {
+        let source: ReadingSource
+        var before: [KnowledgePoint] = []
+        var after: [KnowledgePoint] = []
+    }
+
     private static func good(_ provenance: Provenance, sampleMode: Bool) -> Bool {
         let flags = provenance.qualityFlags
         return provenance.suppressedBy == nil && flags.contains(.sampleData) == sampleMode
@@ -351,33 +357,12 @@ enum TailoredKnowledgeCards {
         let episodes = periods.filter { !$0.ongoing && $0.endAt != nil }.sorted { $0.startAt < $1.startAt }
         guard episodes.count >= 3, let latest = episodes.last,
               latest.startAt >= now.addingTimeInterval(-100 * 86_400) else { return nil }
-        let candidates = bySource.map { source, daily in
-            let calendar = DayAttribution.calendar(tz: source.timeZone)
-            let lookup = Dictionary(uniqueKeysWithValues: daily.map { ($0.point.date, $0.point.value) })
-            var before: [KnowledgePoint] = []
-            var after: [KnowledgePoint] = []
-            var usedDates: Set<Date> = []
-            for period in episodes where period.provenance.measuredTimezone == source.timeZone {
-                let start = calendar.startOfDay(for: period.startAt)
-                let previous: [Date] = (-3 ... -1).map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
-                let following: [Date] = (4...6).map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
-                let range = Set(previous).union(following)
-                guard range.isDisjoint(with: usedDates), let priorDate = previous.last, let laterDate = following.last,
-                      DayAttribution.addingDays(1, to: laterDate, tz: source.timeZone) <= now,
-                      !periods.contains(where: { other in
-                          guard other.originalId != period.originalId else { return false }
-                          let onset = calendar.startOfDay(for: other.startAt)
-                          return onset >= previous[0] && onset <= laterDate
-                      }) else { continue }
-                let a = previous.compactMap { lookup[$0] }.sorted()
-                let b = following.compactMap { lookup[$0] }.sorted()
-                guard a.count == 3, b.count == 3 else { continue }
-                before.append(KnowledgePoint(date: priorDate, value: a[1]))
-                after.append(KnowledgePoint(date: laterDate, value: b[1]))
-                usedDates.formUnion(range)
-            }
-            return (source: source, before: before, after: after)
-        }.sorted { lhs, rhs in
+        var candidates: [CycleComparison] = []
+        for (source, daily) in bySource {
+            let lookup: [Date: Double] = Dictionary(uniqueKeysWithValues: daily.map { ($0.point.date, $0.point.value) })
+            candidates.append(cycleComparison(source, periods: periods, episodes: episodes, readings: lookup, now: now))
+        }
+        candidates.sort { lhs, rhs in
             lhs.before.count == rhs.before.count
                 ? precedes(lhs.source, rhs.source)
                 : lhs.before.count > rhs.before.count
@@ -394,10 +379,12 @@ enum TailoredKnowledgeCards {
                 ),
                 minimumPerGroup: 3,
                 strongPerGroup: 6
-              ), let change = delta(evidence, minimum: 3),
-              zip(match.before, match.after).filter({
-                  (change > 0 ? $0.value - $1.value : $1.value - $0.value) >= 2
-              }).count >= (match.before.count * 2 + 2) / 3 else { return nil }
+              ), let change = delta(evidence, minimum: 3) else { return nil }
+        let similarCount = zip(match.before, match.after).filter { pair in
+            let difference = pair.0.value - pair.1.value
+            return (change > 0 ? difference : -difference) >= 2
+        }.count
+        guard similarCount >= (match.before.count * 2 + 2) / 3 else { return nil }
         return KnowledgeCard(
             id: "B022", topic: .cycle, rank: 22,
             title: .init(en: "Resting pulse before your period", ar: "نبض الراحة قبل الدورة الشهرية"),
@@ -406,6 +393,36 @@ enum TailoredKnowledgeCards {
                 ar: "في الأيام السابقة للدورة مقارنة بالأيام ٥–٧")),
             evidence: evidence
         )
+    }
+
+    private static func cycleComparison(
+        _ source: ReadingSource, periods: [CycleRecord], episodes: [CycleRecord], readings: [Date: Double], now: Date
+    ) -> CycleComparison {
+        let calendar = DayAttribution.calendar(tz: source.timeZone)
+        var comparison = CycleComparison(source: source)
+        var usedDates: Set<Date> = []
+        for period in episodes where period.provenance.measuredTimezone == source.timeZone {
+            let start = calendar.startOfDay(for: period.startAt)
+            let previous: [Date] = [-3, -2, -1].map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
+            let following: [Date] = [4, 5, 6].map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
+            let range = Set(previous).union(following)
+            let beforeDay = previous[2]
+            let afterDay = following[2]
+            let overlappingPeriod = periods.contains { other in
+                guard other.originalId != period.originalId else { return false }
+                let onset = calendar.startOfDay(for: other.startAt)
+                return onset >= previous[0] && onset <= afterDay
+            }
+            guard range.isDisjoint(with: usedDates), !overlappingPeriod,
+                  DayAttribution.addingDays(1, to: afterDay, tz: source.timeZone) <= now else { continue }
+            let beforePulse: [Double] = previous.compactMap { readings[$0] }.sorted()
+            let afterPulse: [Double] = following.compactMap { readings[$0] }.sorted()
+            guard beforePulse.count == 3, afterPulse.count == 3 else { continue }
+            comparison.before.append(KnowledgePoint(date: beforeDay, value: beforePulse[1]))
+            comparison.after.append(KnowledgePoint(date: afterDay, value: afterPulse[1]))
+            usedDates.formUnion(range)
+        }
+        return comparison
     }
 
     private static func dailyPulse(_ readings: [IntervalRecord]) -> [Observation] {
