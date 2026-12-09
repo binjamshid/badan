@@ -116,27 +116,27 @@ struct MainTabView: View {
         // Stable accessibilityIdentifiers on the five tabs anchor future UI tests to the
         // primary navigation without depending on (localized) visible labels. FEAT-300.
         TabView(selection: $selectedTab) {
-            NavigationStack { HomeScreen() }
+            tabRoot { HomeScreen() }
                 .tabItem { Label(env.s(Loc.tabToday), systemImage: "sun.max.fill") }
                 .accessibilityIdentifier("tab.today")
                 .tag(MainTab.today)
 
-            NavigationStack { BodyScreen() }
+            tabRoot { BodyScreen() }
                 .tabItem { Label(env.s(Loc.tabBody), systemImage: "figure.stand") }
                 .accessibilityIdentifier("tab.body")
                 .tag(MainTab.body)
 
-            NavigationStack { LogHubScreen() }
+            tabRoot { LogHubScreen() }
                 .tabItem { Label(env.s(Loc.tabLog), systemImage: "plus.circle.fill") }
                 .accessibilityIdentifier("tab.log")
                 .tag(MainTab.log)
 
-            NavigationStack { InsightsScreen() }
+            tabRoot { InsightsScreen() }
                 .tabItem { Label(env.s(Loc.tabInsights), systemImage: "sparkles") }
                 .accessibilityIdentifier("tab.insights")
                 .tag(MainTab.insights)
 
-            NavigationStack { SettingsScreen() }
+            tabRoot { SettingsScreen() }
                 .tabItem { Label(env.s(Loc.tabSettings), systemImage: "gearshape.fill") }
                 .accessibilityIdentifier("tab.settings")
                 .tag(MainTab.settings)
@@ -148,20 +148,6 @@ struct MainTabView: View {
             if let link {
                 selectedTab = link.tab
                 env.pendingDeepLink = nil
-            }
-        }
-        // Reserve space above the navigation content. A bottom inset on TabView overlaps
-        // the floating iOS tab bar, covering the upper part of its touch targets.
-        .safeAreaInset(edge: .top) {
-            if showSampleDataBanner {
-                // STUB-01/COMP-06: the banner itself stays purely presentational (see its own
-                // doc — no dismiss control) — tappability and what tapping it opens are both
-                // this call site's concern, not the component's.
-                Button { showingDataChoice = true } label: {
-                    SampleDataBanner(language: env.language)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(Text(env.s(Self.sampleDataBannerHint)))
             }
         }
         .sheet(isPresented: $showingDataChoice) {
@@ -180,6 +166,22 @@ struct MainTabView: View {
         // all three, so one `onChange` covers all of them.
         .onChange(of: showingDataChoice) { _, isPresented in
             if !isPresented { onDataChoiceDismissed?() }
+        }
+    }
+
+    private func tabRoot<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        NavigationStack {
+            // Keep the banner in the root page's content area so both navigation bars remain usable.
+            content()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if showSampleDataBanner {
+                        Button { showingDataChoice = true } label: {
+                            SampleDataBanner(language: env.language)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(Text(env.s(Self.sampleDataBannerHint)))
+                    }
+                }
         }
     }
 
