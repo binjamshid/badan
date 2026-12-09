@@ -22,7 +22,7 @@ enum GeneralKnowledgeCards {
         let stages = try env.measurements.stages(sessionIds: eligibleSessions.map(\.id))
         let nights = nights(from: eligibleSessions, stages: stages, history: history)
         var inputs: [String: [IntervalRecord]] = [:]
-        for metric in [MetricID.steps, MetricID.restingHeartRate, MetricID.respiratoryRate, MetricID.floors]
+        for metric in [MetricID.steps, MetricID.restingHeartRate, MetricID.respiratoryRate, MetricID.hrv, MetricID.floors]
         where !hidden.contains(metric) {
             inputs[metric] = try env.measurements.intervalRecords(metricId: metric, from: history.readStart,
                                                                    to: history.today).filter { row in
@@ -208,15 +208,21 @@ enum GeneralKnowledgeCards {
         }
     }
 
-    private static func breathingReadings(_ rows: [IntervalRecord], nights: [Night]) -> [DailyReading] {
-        // FakeHealthStore provides one aggregate over its exact sleep window. For other sources
-        // include only observations wholly inside the same source/device's recorded sleep session.
-        // Group within the night so a heavily sampled night contributes the same as a quiet one.
+    private static func overnightReadings(_ rows: [IntervalRecord], nights: [Night],
+                                          middleOfSession: Bool = false) -> [DailyReading] {
+        // Include only observations wholly inside the same device's recorded sleep session.
+        // For HRV, take the middle half to limit changes in time of sampling. Group within the
+        // night so a heavily sampled night contributes the same as a quiet one.
         nights.compactMap { night in
             let matching = rows.filter { row in
                 row.value > 0 && row.aggregation == .mean && row.endAt >= row.startAt
                     && RecordingSource(row.provenance) == night.source
-                    && night.sessions.contains { row.startAt >= $0.startAt && row.startAt < $0.endAt && row.endAt <= $0.endAt }
+                    && night.sessions.contains { session in
+                        let margin = middleOfSession ? session.durationSeconds / 4 : 0
+                        let start = session.startAt.addingTimeInterval(margin)
+                        let end = session.endAt.addingTimeInterval(-margin)
+                        return row.startAt >= start && row.startAt < end && row.endAt <= end
+                    }
             }
             let readings = Dictionary(grouping: matching, by: \.startAt).compactMap { _, rows -> Double? in
                 let values = Set(rows.map(\.value))
@@ -241,6 +247,7 @@ enum GeneralKnowledgeCards {
         let minimumDifference: Double
         var minimumRelativeDifference: Double = 0
         var fractionalDigits: Int = 0
+        var compareSpread = false
         let context: LocalizedString
         let increase: LocalizedString
         let decrease: LocalizedString
@@ -250,13 +257,17 @@ enum GeneralKnowledgeCards {
                       sourceNames: [String: String], awakeVisible: Bool = true) -> [KnowledgeCard] {
         var cards: [KnowledgeCard] = []
         let sleepLength = nights.map { DailyReading(point: .init(date: $0.day, value: $0.minutes), source: $0.source) }
+        let sleepStart = nights.compactMap { night in
+            night.onset.map { DailyReading(point: .init(date: night.day, value: $0), source: night.source) }
+        }
         let awake = nights.compactMap { night in
             night.awake.map { DailyReading(point: .init(date: night.day, value: $0), source: night.source) }
         }
         let pulse = intervalReadings(intervals[MetricID.restingHeartRate] ?? [], history: history, fullDay: false)
         let steps = intervalReadings(intervals[MetricID.steps] ?? [], history: history, fullDay: true)
         let floors = intervalReadings(intervals[MetricID.floors] ?? [], history: history, fullDay: true)
-        let breathing = breathingReadings(intervals[MetricID.respiratoryRate] ?? [], nights: nights)
+        let breathing = overnightReadings(intervals[MetricID.respiratoryRate] ?? [], nights: nights)
+        let hrv = overnightReadings(intervals[MetricID.hrv] ?? [], nights: nights, middleOfSession: true)
 
         if var sleep = trend(sleepRule, readings: sleepLength, windows: history.windows, names: sourceNames) {
             if let evidence = sleep.evidence,
@@ -268,7 +279,8 @@ enum GeneralKnowledgeCards {
             cards.append(sleep)
         }
         for (rule, readings) in [(restingPulseRule, pulse), (breathingRule, breathing), (walkRule, steps),
-                                 (awakeRule, awakeVisible ? awake : []), (floorsRule, floors)] {
+                                 (awakeRule, awakeVisible ? awake : []), (sleepConsistencyRule, sleepStart),
+                                 (floorsRule, floors), (hrvRule, hrv)] {
             if let card = trend(rule, readings: readings, windows: history.windows, names: sourceNames) {
                 cards.append(card)
             }
@@ -296,8 +308,12 @@ enum GeneralKnowledgeCards {
         for window in windows {
             for source in sources {
                 let points = (bySource[source] ?? []).map(\.point)
-                let current = KnowledgeGroup(label: recent, points: points.filter { $0.date >= window.recentStart && $0.date < window.end })
-                let comparison = KnowledgeGroup(label: past, points: points.filter { $0.date >= window.baselineStart && $0.date < window.recentStart })
+                var current = KnowledgeGroup(label: recent, points: points.filter { $0.date >= window.recentStart && $0.date < window.end })
+                var comparison = KnowledgeGroup(label: past, points: points.filter { $0.date >= window.baselineStart && $0.date < window.recentStart })
+                if rule.compareSpread {
+                    current = deviations(current)
+                    comparison = deviations(comparison)
+                }
                 guard comparison.points.count >= 18,
                       let evidence = KnowledgeComparison.evidence(current: current, comparison: comparison,
                           unit: rule.unit, source: source.label(names: names), context: rule.context,
@@ -313,6 +329,13 @@ enum GeneralKnowledgeCards {
             }
         }
         return nil
+    }
+
+    private static func deviations(_ group: KnowledgeGroup) -> KnowledgeGroup {
+        guard let center = group.median else { return group }
+        return KnowledgeGroup(label: group.label, points: group.points.map { point in
+            KnowledgePoint(date: point.date, value: abs(point.value - center))
+        })
     }
 
     private static func timingNote(evidence: KnowledgeEvidence, nights: [Night]) -> LocalizedString? {
@@ -520,6 +543,17 @@ enum GeneralKnowledgeCards {
                         ar: "سجّل جهازك {n} دقيقة يقظة إضافية في الليلة المعتادة خلال هذه الأيام السبعة."),
         decrease: .init(en: "Your device recorded {n} fewer minutes awake per typical night in this seven-day window.",
                         ar: "سجّل جهازك {n} دقيقة يقظة أقل في الليلة المعتادة خلال هذه الأيام السبعة."))
+    private static let sleepConsistencyRule = Rule(
+        id: "general.sleep-start-consistency", rank: 20, topic: .sleep,
+        title: .init(en: "How steady your sleep start was", ar: "مدى انتظام بداية نومك"),
+        unit: minutes, minimumDifference: 12, compareSpread: true,
+        context: .init(en: "Each dot shows how far that night's first recorded sleep was from the typical start time for its own period.",
+                       ar: "توضح كل نقطة الفارق بين بداية النوم المسجّلة في تلك الليلة وموعد البداية المعتاد في فترتها."),
+        increase: .init(en: "Sleep started {n} min farther from its usual time in this seven-day window.",
+                        ar: "ابتعدت بداية نومك عن وقتها المعتاد بـ{n} دقيقة إضافية في هذه الأيام السبعة."),
+        decrease: .init(en: "Sleep started {n} min closer to its usual time in this seven-day window.",
+                        ar: "اقتربت بداية نومك من وقتها المعتاد بـ{n} دقيقة إضافية في هذه الأيام السبعة."))
+
     private static let floorsRule = Rule(
         id: "general.flights-climbed", rank: 34, topic: .movement,
         title: .init(en: "A change in stairs climbed", ar: "تغيّر في صعود الدرج"),
@@ -530,4 +564,15 @@ enum GeneralKnowledgeCards {
                         ar: "في الأيام التي سُجّل فيها صعود الدرج، زاد المعتاد لك بمقدار {n} خلال هذه الفترة."),
         decrease: .init(en: "On days with recorded climbs, you climbed {n} fewer flights on a typical day in this window.",
                         ar: "في الأيام التي سُجّل فيها صعود الدرج، قلّ المعتاد لك بمقدار {n} خلال هذه الفترة."))
+    private static let hrvRule = Rule(
+        id: "general.hrv-during-sleep", rank: 86, topic: .heart,
+        title: .init(en: "Variation between heartbeats during sleep", ar: "تباين الفواصل بين ضربات القلب أثناء النوم"),
+        unit: .init(en: "ms", ar: "مللي ثانية"), minimumDifference: 8, minimumRelativeDifference: 0.15,
+        context: .init(en: "This uses only heart rate variability readings from the same source during the middle half of recorded sleep. Measurements can vary with timing and device.",
+                       ar: "تستخدم البطاقة قراءات تباين نبض القلب من المصدر نفسه خلال النصف الأوسط من النوم المسجّل. قد تختلف القياسات باختلاف التوقيت والجهاز."),
+        increase: .init(en: "Your typical sleeping heart rate variability was {n} ms higher in this seven-day window.",
+                        ar: "كان تباين نبض القلب المعتاد أثناء النوم أعلى بـ{n} مللي ثانية في هذه الأيام السبعة."),
+        decrease: .init(en: "Your typical sleeping heart rate variability was {n} ms lower in this seven-day window.",
+                        ar: "كان تباين نبض القلب المعتاد أثناء النوم أقل بـ{n} مللي ثانية في هذه الأيام السبعة."))
+
 }
