@@ -5,6 +5,16 @@ enum KnowledgeDeckCopy {
     static let detailedView = LocalizedString(en: "Detailed view", ar: "عرض تفصيلي")
     static let detailedInsights = LocalizedString(en: "Detailed insights", ar: "ملاحظات تفصيلية")
     static let relatedFindings = LocalizedString(en: "Related findings", ar: "ملاحظات مرتبطة")
+    static let compareSharedReadings = LocalizedString(en: "Compare shared readings", ar: "قارن القراءات المشتركة")
+    static let onSharedDates = LocalizedString(en: "Typical readings on shared dates", ar: "القراءات المعتادة في التواريخ المشتركة")
+    static let dateGroupCounts = LocalizedString(en: "{comparison} comparison dates · {current} current dates",
+                                                 ar: "{comparison} تاريخًا للمقارنة · {current} تاريخًا للمجموعة الحالية")
+    static let sharedCalendarDates = LocalizedString(en: "See shared dates", ar: "اعرض التواريخ المشتركة")
+    static let comparisonDates = LocalizedString(en: "Comparison dates", ar: "تواريخ المقارنة")
+    static let currentDates = LocalizedString(en: "Current dates", ar: "تواريخ المجموعة الحالية")
+    static let matchedDirectionReversed = LocalizedString(
+        en: "This reading moves in a different direction on the shared dates than in its full comparison.",
+        ar: "تتغيّر هذه القراءة في اتجاه مختلف في التواريخ المشتركة مقارنةً باتجاهها في المقارنة الكاملة.")
     static let sharedDates = LocalizedString(en: "{count} shared dates across both groups",
                                              ar: "{count} تاريخًا مشتركًا عبر المجموعتين")
     static let explore = LocalizedString(en: "Explore", ar: "استكشف")

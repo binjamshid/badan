@@ -179,6 +179,17 @@ struct KnowledgeCardHistoryScreen: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("knowledgeDeck.connection." + connection.id)
+                    if let matched = connection.matched {
+                        DisclosureGroup {
+                            KnowledgeSharedComparisonView(comparison: matched, showDates: false)
+                                .padding(.top, BadanSpace.space2)
+                        } label: {
+                            Text(env.s(KnowledgeDeckCopy.compareSharedReadings))
+                                .font(BadanFont.bodyCompact)
+                                .foregroundStyle(BadanColor.primary)
+                                .accessibilityIdentifier("knowledgeDeck.compare." + connection.id)
+                        }
+                    }
                 }
             }
         }
@@ -361,6 +372,102 @@ struct KnowledgeCardHistoryScreen: View {
                 .foregroundStyle(BadanColor.textPrimary)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct KnowledgeSharedComparisonView: View {
+    @Environment(AppEnvironment.self) private var env
+    let comparison: KnowledgeMatchedComparison
+    let showDates: Bool
+    var primaryCardID: String? = nil
+    var relatedCardID: String? = nil
+
+    private var format: KnowledgeEvidenceFormat {
+        KnowledgeEvidenceFormat(format: env.format, language: env.language, timeZoneID: comparison.timeZone.identifier)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space3) {
+            Text(env.s(KnowledgeDeckCopy.onSharedDates))
+                .font(BadanFont.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("knowledgeDeck.matchedComparison")
+            Text(env.s(KnowledgeDeckCopy.dateGroupCounts.filling([
+                "comparison": env.format.integer(comparison.comparisonDates.count),
+                "current": env.format.integer(comparison.currentDates.count)
+            ])))
+            .font(BadanFont.caption)
+            .foregroundStyle(BadanColor.textSecondary)
+            reading(comparison.primary, cardID: primaryCardID)
+            Divider()
+            reading(comparison.related, cardID: relatedCardID)
+            if showDates {
+                dates
+            } else {
+                DisclosureGroup(env.s(KnowledgeDeckCopy.sharedCalendarDates)) { dates }
+                    .font(BadanFont.bodyCompact)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func reading(_ reading: KnowledgeMatchedComparison.Reading, cardID: String?) -> some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space2) {
+            if let cardID {
+                NavigationLink(value: KnowledgeEvidenceRoute(cardID: cardID)) {
+                    Label(env.s(reading.title), systemImage: "chart.xyaxis.line")
+                        .font(BadanFont.link)
+                        .frame(minHeight: BadanSpace.touchMin)
+                }
+                .foregroundStyle(BadanColor.primary)
+            } else {
+                Text(env.s(reading.title)).font(BadanFont.link)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: BadanSpace.space4) { values(reading) }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: BadanSpace.space2) { values(reading) }
+            }
+            if reading.directionReversed {
+                Text(env.s(KnowledgeDeckCopy.matchedDirectionReversed))
+                    .font(BadanFont.caption)
+                    .foregroundStyle(BadanColor.textSecondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func values(_ reading: KnowledgeMatchedComparison.Reading) -> some View {
+        readingValue(reading.comparisonLabel, value: reading.comparison, unit: reading.unit)
+        readingValue(reading.currentLabel, value: reading.current, unit: reading.unit)
+    }
+
+    private func readingValue(_ label: LocalizedString, value: Double, unit: LocalizedString) -> some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space1) {
+            Text(env.s(label))
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+            Text(format.value(value, unit: unit))
+                .font(BadanFont.bodyCompact.monospacedDigit())
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var dates: some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space3) {
+            dateGroup(KnowledgeDeckCopy.comparisonDates, dates: comparison.comparisonDates)
+            dateGroup(KnowledgeDeckCopy.currentDates, dates: comparison.currentDates)
+        }
+        .accessibilityIdentifier("knowledgeDeck.matchedDates")
+    }
+
+    private func dateGroup(_ title: LocalizedString, dates: [Date]) -> some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space1) {
+            Text(env.s(title)).font(BadanFont.bodyCompact.weight(.semibold))
+            Text(dates.map { format.date($0) }.joined(separator: " · "))
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+        }
     }
 }
 

@@ -43,6 +43,13 @@ struct LocalHealthChatScreen: View {
     }
     private var sampleData: Bool { SeedController.isDemoDataActive }
     private var topics: [KnowledgeTopic] { LocalHealthChat.topics(in: cards) }
+    private var hasSleepPulseComparison: Bool {
+        if case .connected? = LocalHealthChat.knownAnswer(to: env.s(LocalHealthChatCopy.sleepPulsePrompt),
+                                                         cards: cards, previousID: nil) {
+            return true
+        }
+        return false
+    }
     private var isFull: Bool { turns.count >= LocalHealthChat.turnLimit }
     private var canSend: Bool {
         pending == nil && !isFull && !LocalHealthChat.trimmedQuestion(draft).isEmpty
@@ -150,7 +157,20 @@ struct LocalHealthChatScreen: View {
                             .font(BadanFont.caption)
                             .foregroundStyle(BadanColor.textSecondary)
                     }
-                    ForEach(Array(topics.prefix(4))) { topic in
+                    let showComparison = hasSleepPulseComparison
+                    if showComparison {
+                        Button {
+                            send(env.s(LocalHealthChatCopy.sleepPulsePrompt))
+                        } label: {
+                            Label(env.s(LocalHealthChatCopy.sleepPulsePrompt), systemImage: "chart.xyaxis.line")
+                                .font(BadanFont.bodyCompact.weight(.medium))
+                                .frame(minHeight: BadanSpace.touchMin, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(BadanColor.primary)
+                        .accessibilityIdentifier("localHealthChat.prompt.compare")
+                    }
+                    ForEach(Array(topics.prefix(showComparison ? 3 : 4))) { topic in
                         Button {
                             send(env.s(LocalHealthChat.prompt(for: topic)))
                         } label: {
@@ -227,12 +247,24 @@ struct LocalHealthChatScreen: View {
                     } else {
                         Text(env.s(LocalHealthChatCopy.cardUnavailable)).font(BadanFont.body)
                     }
+                case .connected(let primaryID, let relatedID, let section):
+                    if let comparison = LocalHealthChat.sharedComparison(primaryID: primaryID, relatedID: relatedID,
+                                                                         cards: cards) {
+                        KnowledgeSharedComparisonView(comparison: comparison, showDates: section == .evidence,
+                                                      primaryCardID: primaryID, relatedCardID: relatedID)
+                    } else {
+                        Text(env.s(LocalHealthChatCopy.noSharedComparison)).font(BadanFont.body)
+                    }
                 case .noComparison(let topic):
                     Text(env.s(LocalHealthChatCopy.noComparison.filling(["topic": env.s(topic.title)])))
                         .font(BadanFont.body)
                 case .noMeasurement(let measurement):
                     Text(env.s(LocalHealthChatCopy.noMeasurement.filling(["measurement": env.s(measurement)])))
                         .font(BadanFont.body)
+                case .noSharedComparison:
+                    Text(env.s(LocalHealthChatCopy.noSharedComparison)).font(BadanFont.body)
+                case .chooseTwoTopics:
+                    Text(env.s(LocalHealthChatCopy.chooseTwoTopics)).font(BadanFont.body)
                 case .needsTopic:
                     Text(env.s(LocalHealthChatCopy.needsTopic)).font(BadanFont.body)
                 case .care:
@@ -329,8 +361,9 @@ struct LocalHealthChatScreen: View {
         guard !question.isEmpty, pending == nil, !isFull else { return }
         draft = ""
         composing = false
-        let previousID = turns.last?.answer.cardID
-        if let answer = LocalHealthChat.knownAnswer(to: question, cards: cards, previousID: previousID) {
+        let previousAnswer = turns.last?.answer
+        if let answer = LocalHealthChat.knownAnswer(to: question, cards: cards, previousID: previousAnswer?.cardID,
+                                                    previousRelatedID: previousAnswer?.relatedCardID) {
             turns.append(Turn(question: question, answer: answer))
             return
         }
@@ -388,6 +421,11 @@ enum LocalHealthChatCopy {
                                            ar: "وصلت إلى نهاية هذه المحادثة. امسحها لبدء محادثة جديدة.")
     static let emptyCards = LocalizedString(en: "Cards available in Explore can be discussed here.",
                                              ar: "يمكنك مناقشة البطاقات المتاحة في «استكشف» هنا.")
+    static let sleepPulsePrompt = LocalizedString(en: "Compare my sleep and pulse", ar: "قارن النوم مع النبض")
+    static let noSharedComparison = LocalizedString(en: "There aren’t enough shared dates to compare these readings. You can ask about either topic separately.",
+                                                     ar: "لا توجد تواريخ مشتركة كافية لمقارنة هذه القراءات. يمكنك السؤال عن أيٍّ من الموضوعين على حدة.")
+    static let chooseTwoTopics = LocalizedString(en: "Choose two topics to compare on the same dates.",
+                                                 ar: "اختر موضوعين للمقارنة في التواريخ نفسها.")
     static let noComparison = LocalizedString(en: "You currently have no available card for {topic}. Ask about another topic in your deck.",
                                                ar: "لا تتوفر حاليًا بطاقة عن {topic}. اسأل عن موضوع آخر في بطاقاتك.")
     static let noMeasurement = LocalizedString(en: "There’s no recorded comparison for {measurement} in your current cards.",

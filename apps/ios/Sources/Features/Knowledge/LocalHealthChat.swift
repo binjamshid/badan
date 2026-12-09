@@ -12,14 +12,24 @@ enum LocalHealthChat {
 
     enum Answer: Equatable, Sendable {
         case card(String, Section)
+        case connected(String, String, Section)
         case noComparison(KnowledgeTopic)
+        case noSharedComparison
+        case chooseTwoTopics
         case noMeasurement(LocalizedString)
         case needsTopic
         case care
         case urgent
 
         var cardID: String? {
-            if case .card(let id, _) = self { return id }
+            switch self {
+            case .card(let id, _), .connected(let id, _, _): id
+            default: nil
+            }
+        }
+
+        var relatedCardID: String? {
+            if case .connected(_, let id, _) = self { return id }
             return nil
         }
     }
@@ -34,20 +44,46 @@ enum LocalHealthChat {
     }
 
     /// Returns nil when a less obvious phrasing could benefit from on-device topic routing.
-    static func knownAnswer(to question: String, cards: [KnowledgeCard], previousID: String?) -> Answer? {
+    static func knownAnswer(to question: String, cards: [KnowledgeCard], previousID: String?,
+                            previousRelatedID: String? = nil) -> Answer? {
         let query = normalized(question)
         if let safety = safetyAnswer(query) { return safety }
 
         let section = requestedSection(query)
+        let named = measurements.filter { includesAny(query, $0.aliases) }
+        if let missing = named.first(where: { measurement in
+            !cards.contains { measurement.cardIDs.contains($0.id) && $0.evidence != nil }
+        }) {
+            return .noMeasurement(missing.title)
+        }
+        let topics = KnowledgeTopic.allCases.filter { topic in
+            includesAny(query, keywords[topic] ?? []) || named.contains { $0.topic == topic }
+        }
+        if topics.count > 2 { return .chooseTwoTopics }
+        if topics.count == 2 {
+            return connectedAnswer(topics: topics, measurements: named, section: section, cards: cards)
+        }
         if let named = namedAnswer(query, section: section, cards: cards) { return named }
-        let topics = KnowledgeTopic.allCases.filter { includesAny(query, keywords[$0] ?? []) }
         if !topics.isEmpty {
             return pick(cards: cards, topics: topics, query: query, section: section)
                 .map { .card($0.id, section) } ?? .noComparison(topics[0])
         }
-        if section != .overview, let previousID, let previous = cards.first(where: { $0.id == previousID }) {
-            return section == .evidence && previous.evidence == nil
-                ? .noComparison(previous.topic) : .card(previousID, section)
+        if let previousID, let previous = cards.first(where: { $0.id == previousID }) {
+            let asksAboutConnections = includesAny(query, connectionPhrases)
+            if let relatedID = previousRelatedID, (section != .overview || asksAboutConnections) {
+                return sharedComparison(primaryID: previousID, relatedID: relatedID, cards: cards) != nil
+                    ? .connected(previousID, relatedID, section) : .noSharedComparison
+            }
+            if asksAboutConnections {
+                let otherTopics = cards.filter { $0.topic != previous.topic }
+                let related = KnowledgeConnections.related(to: previous, in: otherTopics)
+                guard let match = related.first(where: { $0.matched != nil }) else { return .noSharedComparison }
+                return .connected(previousID, match.id, section)
+            }
+            if section != .overview {
+                return section == .evidence && previous.evidence == nil
+                    ? .noComparison(previous.topic) : .card(previousID, section)
+            }
         }
         if includesAny(query, overviewPhrases) {
             let first = cards.first { $0.evidence != nil } ?? (section == .evidence ? nil : cards.first)
@@ -55,6 +91,29 @@ enum LocalHealthChat {
             return .card(first.id, section)
         }
         return nil
+    }
+
+    static func sharedComparison(primaryID: String, relatedID: String,
+                                 cards: [KnowledgeCard]) -> KnowledgeMatchedComparison? {
+        guard let primary = cards.first(where: { $0.id == primaryID }),
+              let related = cards.first(where: { $0.id == relatedID }) else { return nil }
+        return KnowledgeConnections.connection(from: primary, to: related)?.matched
+    }
+
+    private static func connectedAnswer(topics: [KnowledgeTopic], measurements: [Measurement],
+                                        section: Section, cards: [KnowledgeCard]) -> Answer {
+        let eligible = cards.filter { card in
+            guard card.evidence != nil else { return false }
+            let required = measurements.filter { $0.topic == card.topic }
+            return required.allSatisfy { $0.cardIDs.contains(card.id) }
+        }
+        let candidates = eligible.filter { $0.topic == topics[1] }
+        for card in eligible where card.topic == topics[0] {
+            if let connection = KnowledgeConnections.related(to: card, in: candidates).first(where: { $0.matched != nil }) {
+                return .connected(card.id, connection.id, section)
+            }
+        }
+        return .noSharedComparison
     }
 
     static func modelAnswer(_ route: ModelRoute?, question: String, cards: [KnowledgeCard]) -> Answer {
@@ -109,6 +168,7 @@ enum LocalHealthChat {
     }
 
     private struct Measurement {
+        let topic: KnowledgeTopic?
         let title: LocalizedString
         let aliases: [String]
         let cardIDs: Set<String>
@@ -125,22 +185,22 @@ enum LocalHealthChat {
     // Prefer a direct answer when the question names a measurement. An available card about
     // another signal in the same broad topic cannot stand in for an absent measurement.
     private static let measurements: [Measurement] = [
-        .init(title: .init(en: "heart rate variability", ar: "تباين نبض القلب"),
+        .init(topic: .heart, title: .init(en: "heart rate variability", ar: "تباين نبض القلب"),
               aliases: ["hrv", "heart rate variability", "تباين نبض القلب"], cardIDs: ["general.hrv-during-sleep"]),
-        .init(title: .init(en: "blood pressure", ar: "ضغط الدم"),
+        .init(topic: nil, title: .init(en: "blood pressure", ar: "ضغط الدم"),
               aliases: ["blood pressure", "ضغط الدم"], cardIDs: []),
-        .init(title: .init(en: "blood oxygen", ar: "أكسجين الدم"),
+        .init(topic: nil, title: .init(en: "blood oxygen", ar: "أكسجين الدم"),
               aliases: ["blood oxygen", "oxygen saturation", "spo2", "أكسجين الدم"], cardIDs: []),
-        .init(title: .init(en: "blood glucose", ar: "سكر الدم"),
+        .init(topic: nil, title: .init(en: "blood glucose", ar: "سكر الدم"),
               aliases: ["blood glucose", "blood sugar", "سكر الدم", "سكر دمي"], cardIDs: []),
-        .init(title: .init(en: "sleep duration", ar: "مدة النوم"),
+        .init(topic: .sleep, title: .init(en: "sleep duration", ar: "مدة النوم"),
               aliases: ["sleep duration", "hours slept", "how long did i sleep", "مدة النوم", "كم ساعة نمت"],
               cardIDs: ["general.sleep-duration", "general.weekend-sleep-duration", "general.steps-and-following-sleep",
                         "general.workout-time-and-sleep", "B001"]),
-        .init(title: .init(en: "breathing rate", ar: "معدل التنفس"),
+        .init(topic: .breathing, title: .init(en: "breathing rate", ar: "معدل التنفس"),
               aliases: ["breathing rate", "respiratory rate", "معدل التنفس", "وتيرة التنفس"],
               cardIDs: ["general.breathing-during-sleep", "general.sleep-duration-and-breathing"]),
-        .init(title: .init(en: "walking and running distance", ar: "مسافة المشي والركض"),
+        .init(topic: .movement, title: .init(en: "walking and running distance", ar: "مسافة المشي والركض"),
               aliases: ["walking distance", "running distance", "مسافة المشي", "مسافة الركض"],
               cardIDs: ["general.walk-run-distance"])
     ]
@@ -188,6 +248,11 @@ enum LocalHealthChat {
     private static let overviewPhrases = [
         "my patterns", "my health history", "what patterns stand out", "show my trends",
         "أنماطي", "سجلي الصحي", "ما الأنماط البارزة", "اعرض اتجاهاتي"
+    ]
+
+    private static let connectionPhrases = [
+        "what else changed", "related findings", "shared dates", "same dates", "same days",
+        "ماذا تغير أيضا", "ملاحظات مرتبطة", "التواريخ المشتركة", "الأيام نفسها"
     ]
 
     private static let emergencyPhrases = [

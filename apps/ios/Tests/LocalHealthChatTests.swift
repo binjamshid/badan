@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import BADAN
 
@@ -70,6 +71,47 @@ final class LocalHealthChatTests: XCTestCase {
                      card("second", topic: .sleep, title: "Daily pattern")]
         XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Tell me about my sleep", cards: cards, previousID: nil),
                        .card("first", .overview))
+    }
+
+    func testCrossTopicChatUsesMatchedDatesAndRetainsBothFindingsForFollowUps() {
+        let sleep = measuredCard("general.sleep-duration", topic: .sleep)
+        let pulse = measuredCard("general.resting-pulse", topic: .heart)
+        let cards = [sleep, pulse]
+        for prompt in ["Compare my sleep and pulse", "قارن النوم مع النبض"] {
+            XCTAssertEqual(LocalHealthChat.knownAnswer(to: prompt, cards: cards, previousID: nil),
+                           .connected(sleep.id, pulse.id, .overview))
+        }
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Show the shared dates", cards: cards,
+            previousID: sleep.id, previousRelatedID: pulse.id), .connected(sleep.id, pulse.id, .evidence))
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "What else changed", cards: cards,
+            previousID: sleep.id), .connected(sleep.id, pulse.id, .overview))
+        XCTAssertNil(LocalHealthChat.sharedComparison(primaryID: sleep.id, relatedID: pulse.id, cards: [sleep]))
+    }
+
+    func testCrossTopicChatReportsMissingDatesAndRespectsANamedMeasurement() {
+        let sleep = measuredCard("general.sleep-duration", topic: .sleep)
+        let pulse = measuredCard("general.resting-pulse", topic: .heart, offset: 20)
+        let cards = [sleep, pulse]
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Compare sleep and pulse", cards: cards, previousID: nil),
+                       .noSharedComparison)
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Compare sleep and HRV", cards: cards, previousID: nil),
+                       .noMeasurement(.init(en: "heart rate variability", ar: "تباين نبض القلب")))
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Compare sleep, pulse and breathing", cards: cards, previousID: nil),
+                       .chooseTwoTopics)
+    }
+
+    private func measuredCard(_ id: String, topic: KnowledgeTopic, offset: Int = 0) -> KnowledgeCard {
+        let base = card(id, topic: topic, title: id)
+        func group(_ start: Int) -> KnowledgeGroup {
+            let points = (start..<(start + 5)).map { day in
+                KnowledgePoint(date: Date(timeIntervalSince1970: Double(day + offset) * 86_400), value: Double(day))
+            }
+            return KnowledgeGroup(label: base.title, points: points)
+        }
+        var matched = base
+        matched.evidence = .init(current: group(11), comparison: group(1), confidence: .moderate,
+                                 unit: base.title, source: base.title, context: base.title, timeZoneID: "UTC")
+        return matched
     }
 
     private func card(_ id: String, topic: KnowledgeTopic, title: String,

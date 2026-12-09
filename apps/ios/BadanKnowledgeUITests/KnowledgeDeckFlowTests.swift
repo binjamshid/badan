@@ -3,6 +3,28 @@ import XCTest
 /// Run with the BadanKnowledgeUITests scheme on a disposable, fresh iPhone simulator.
 final class KnowledgeDeckFlowTests: XCTestCase {
     @MainActor
+    func testAskBadanComparesSleepAndPulseOnSharedDates() {
+        continueAfterFailure = false
+        let app = launch()
+        openDeck(in: app)
+        button("askBadan", in: app).tap()
+        let prompt = app.buttons["localHealthChat.prompt.compare"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        reveal(prompt, in: app)
+        prompt.tap()
+        let shared = app.staticTexts["knowledgeDeck.matchedComparison"].firstMatch
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        recordScreenshot("Badan shared readings", in: app)
+
+        let question = app.descendants(matching: .any)["localHealthChat.question"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        question.tap()
+        question.typeText("Show the shared dates")
+        app.buttons["localHealthChat.send"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["knowledgeDeck.matchedDates"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testAskBadanOpensEvidence() {
         continueAfterFailure = false
         let app = launch()
