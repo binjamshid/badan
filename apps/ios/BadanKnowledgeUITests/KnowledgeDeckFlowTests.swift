@@ -128,6 +128,52 @@ final class KnowledgeDeckFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testZShowMoreInterestsAndLocalChat() {
+        continueAfterFailure = false
+        let app = launch()
+        openDeck(in: app)
+        let showMore = button("showMore", in: app)
+        for _ in 0..<5 {
+            if showMore.exists { break }
+            let skip = button("skip", in: app)
+            XCTAssertTrue(skip.waitForExistence(timeout: 5))
+            reveal(skip, in: app)
+            skip.tap()
+        }
+        XCTAssertTrue(showMore.waitForExistence(timeout: 5))
+        recordScreenshot("Badan Show more", in: app)
+        showMore.tap()
+        _ = currentCard(in: app)
+
+        app.terminate()
+        app.launch()
+        openDeck(in: app)
+        XCTAssertTrue(showMore.waitForExistence(timeout: 5), "Reopening should respect the day's starter budget.")
+
+        button("topics", in: app).tap()
+        let interest = app.switches["knowledgeDeck.interest.sleep"]
+        reveal(interest, in: app)
+        XCTAssertEqual(interest.value as? String, "0")
+        setSwitch(interest, to: "1", in: app)
+        recordScreenshot("Badan manual interests", in: app)
+        app.navigationBars["Topics"].buttons["Done"].tap()
+
+        button("topics", in: app).tap()
+        reveal(interest, in: app)
+        XCTAssertEqual(interest.value as? String, "1")
+        setSwitch(interest, to: "0", in: app)
+        app.navigationBars["Topics"].buttons["Done"].tap()
+
+        button("askBadan", in: app).tap()
+        let sleepPrompt = app.buttons["localHealthChat.prompt.sleep"]
+        XCTAssertTrue(sleepPrompt.waitForExistence(timeout: 5))
+        reveal(sleepPrompt, in: app)
+        sleepPrompt.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["localHealthChat.reply"].firstMatch.waitForExistence(timeout: 8))
+        recordScreenshot("Badan local health chat", in: app)
+    }
+
+    @MainActor
     private func setSwitch(_ toggle: XCUIElement, to value: String, in app: XCUIApplication) {
         reveal(toggle, in: app)
         // The app reports the entire SwiftUI row as a switch. Tap the physical control

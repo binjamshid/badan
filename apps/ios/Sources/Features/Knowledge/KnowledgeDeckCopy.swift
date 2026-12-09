@@ -7,12 +7,21 @@ enum KnowledgeDeckCopy {
     static let explore = LocalizedString(en: "Explore", ar: "استكشف")
     static let saved = LocalizedString(en: "Saved", ar: "المحفوظة")
     static let topics = LocalizedString(en: "Topics", ar: "المواضيع")
+    static let topicsAndInterests = LocalizedString(en: "Topics and interests", ar: "المواضيع والاهتمامات")
+    static let interests = LocalizedString(en: "I’m interested in", ar: "أنا مهتم بـ")
+    static let interestsHelp = LocalizedString(en: "Choose what to see more often. Saves and skips also shape future days on this device.",
+                                              ar: "اختر ما تودّ رؤيته أكثر. يساعد الحفظ والتخطّي أيضًا في ترتيب بطاقات الأيام القادمة على هذا الجهاز.")
+    static let resetLearning = LocalizedString(en: "Reset learned preferences", ar: "مسح التفضيلات المستفادة")
+    static let askBadan = LocalizedString(en: "Ask Badan", ar: "اسأل بدن")
     static let done = LocalizedString(en: "Done", ar: "تم")
     static let skip = LocalizedString(en: "Skip", ar: "تخطَّ")
     static let save = LocalizedString(en: "Save", ar: "احفظ")
     static let undo = LocalizedString(en: "Undo", ar: "تراجع")
     static let unsave = LocalizedString(en: "Remove from Saved", ar: "إزالة من المحفوظة")
-    static let restart = LocalizedString(en: "Review again", ar: "راجع مرة أخرى")
+    static let showMore = LocalizedString(en: "Show more", ar: "عرض المزيد")
+    static let batchComplete = LocalizedString(en: "You’ve finished this set", ar: "انتهت هذه المجموعة")
+    static let batchHelp = LocalizedString(en: "Take a break or keep exploring when you’re ready.",
+                                           ar: "خذ استراحة أو واصل الاستكشاف متى شئت.")
     static let more = LocalizedString(en: "See my history", ar: "اطّلع على سجلي")
     static let bodyMeaning = LocalizedString(en: "What this may mean for you", ar: "ما قد يعنيه هذا لك")
     static let relatedReading = LocalizedString(en: "Another reading on these dates", ar: "قراءة أخرى في هذه التواريخ")
@@ -26,8 +35,8 @@ enum KnowledgeDeckCopy {
     static let swipeHint = LocalizedString(en: "Use Skip or Save to move to the next card.",
                                            ar: "استخدم زر التخطي أو الحفظ للانتقال إلى البطاقة التالية.")
     static let allReviewedTitle = LocalizedString(en: "You’re caught up", ar: "اطّلعت على جميع البطاقات")
-    static let allReviewedMessage = LocalizedString(en: "You can revisit this deck or open your saved cards.",
-                                                    ar: "يمكنك مراجعة هذه البطاقات أو فتح ما حفظته منها.")
+    static let allReviewedMessage = LocalizedString(en: "Check back another day or open Saved.",
+                                                    ar: "عُد في يوم آخر أو افتح البطاقات المحفوظة.")
     static let emptyTitle = LocalizedString(en: "No cards to show", ar: "لا بطاقات متاحة")
     static let emptyMessage = LocalizedString(en: "Choose which topics appear in your deck.",
                                              ar: "اختر المواضيع التي تريد ظهورها في البطاقات.")

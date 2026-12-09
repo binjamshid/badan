@@ -39,10 +39,14 @@ struct KnowledgeDeckScreen: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.scenePhase) private var scenePhase
     @State private var preferences: KnowledgeDeckPreferences?
     @State private var cards: [KnowledgeCard] = []
     @State private var reviewed: Set<String> = []
     @State private var lastReview: Review?
+    @State private var dayKey = ""
+    @State private var rankingDate = Date.distantPast
+    @State private var revealed = KnowledgeDeckRanking.pageSize
     @State private var mode = Mode.explore
     @State private var presentedSheet: PresentedSheet?
     @State private var didLoad = false
@@ -55,18 +59,20 @@ struct KnowledgeDeckScreen: View {
     private enum PresentedSheet: Identifiable {
         case topics
         case history(String)
+        case chat
 
         var id: String {
             switch self {
             case .topics: "topics"
             case .history(let id): "card-" + id
+            case .chat: "local-chat"
             }
         }
     }
 
     private struct Review {
         let id: String
-        let previousSaved: [String]?
+        let previousPreferences: KnowledgeDeckPreferences?
     }
 
     private struct LoadKey: Hashable {
@@ -88,14 +94,26 @@ struct KnowledgeDeckScreen: View {
     private var filteredCards: [KnowledgeCard] {
         let hidden = preferences?.hiddenTopics ?? []
         return cards.filter { card in
-            !hidden.contains(card.topic) && (!card.topic.isTailored || enabledTopics.contains(card.topic))
+            card.isVisible(hiding: hidden) && (!card.topic.isTailored || enabledTopics.contains(card.topic))
         }
     }
     private var reviewableCards: [KnowledgeCard] {
         let savedIDs = Set(preferences?.savedCardIDs ?? [])
         return filteredCards.filter { !savedIDs.contains($0.id) }
     }
-    private var nextCards: [KnowledgeCard] { reviewableCards.filter { !reviewed.contains($0.id) } }
+    private var reviewedToday: Set<String> {
+        let persisted = preferences?.reviews.filter { $0.day == dayKey }.map(\.cardID) ?? []
+        return reviewed.union(persisted)
+    }
+    private var remainingCards: [KnowledgeCard] {
+        let ranked = KnowledgeDeckRanking.ordered(reviewableCards, preferences: preferences,
+                                                   date: rankingDate, timeZone: TimeZone.current.identifier)
+        let alreadyReviewed = reviewedToday
+        return ranked.filter { !alreadyReviewed.contains($0.id) }
+    }
+    private var nextCards: [KnowledgeCard] {
+        Array(remainingCards.prefix(max(0, revealed - reviewedToday.count)))
+    }
     private var savedIDs: [String] { preferences?.savedCardIDs ?? [] }
     private var motion: Animation? { BadanMotion.easeInOut(BadanMotion.standard, reduceMotion: reduceMotion) }
 
@@ -133,11 +151,18 @@ struct KnowledgeDeckScreen: View {
         .navigationTitle(env.s(KnowledgeDeckCopy.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    presentedSheet = .chat
+                } label: {
+                    Label(env.s(KnowledgeDeckCopy.askBadan), systemImage: "text.bubble")
+                }
+                .tint(BadanColor.primary)
+                .accessibilityIdentifier("knowledgeDeck.askBadan")
                 Button {
                     presentedSheet = .topics
                 } label: {
-                    Label(env.s(KnowledgeDeckCopy.topics), systemImage: "slider.horizontal.3")
+                    Label(env.s(KnowledgeDeckCopy.topicsAndInterests), systemImage: "slider.horizontal.3")
                 }
                 .tint(BadanColor.primary)
                 .accessibilityIdentifier("knowledgeDeck.topics")
@@ -148,6 +173,10 @@ struct KnowledgeDeckScreen: View {
                           cycleEnabled: env.profile.cycleModuleEnabled)) {
             load()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshDay() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
         .sheet(item: $presentedSheet) { sheet in
             NavigationStack {
                 switch sheet {
@@ -161,6 +190,8 @@ struct KnowledgeDeckScreen: View {
                                        message: env.s(KnowledgeDeckCopy.emptyMessage),
                                        actionTitle: env.s(KnowledgeDeckCopy.done)) { presentedSheet = nil }
                     }
+                case .chat:
+                    LocalHealthChatScreen(cards: filteredCards)
                 }
             }
             .tint(BadanColor.primary)
@@ -187,13 +218,16 @@ struct KnowledgeDeckScreen: View {
             EmptyStateView(icon: "rectangle.on.rectangle", title: env.s(KnowledgeDeckCopy.emptyTitle),
                            message: env.s(KnowledgeDeckCopy.emptyMessage),
                            actionTitle: env.s(KnowledgeDeckCopy.topics)) { presentedSheet = .topics }
+        } else if !remainingCards.isEmpty {
+            EmptyStateView(icon: "rectangle.on.rectangle", title: env.s(KnowledgeDeckCopy.batchComplete),
+                           message: env.s(KnowledgeDeckCopy.batchHelp))
+            actionButton(KnowledgeDeckCopy.showMore, icon: "plus", id: "showMore", prominent: true) {
+                withAnimation(motion) { revealed += KnowledgeDeckRanking.pageSize }
+            }
+            if lastReview != nil { undoButton }
         } else {
             EmptyStateView(icon: "checkmark.circle", title: env.s(KnowledgeDeckCopy.allReviewedTitle),
-                           message: env.s(KnowledgeDeckCopy.allReviewedMessage),
-                           actionTitle: reviewableCards.isEmpty ? nil : env.s(KnowledgeDeckCopy.restart)) {
-                reviewed.removeAll()
-                lastReview = nil
-            }
+                           message: env.s(KnowledgeDeckCopy.allReviewedMessage))
             if lastReview != nil { undoButton }
         }
     }
@@ -348,6 +382,28 @@ struct KnowledgeDeckScreen: View {
             } footer: {
                 Text(env.s(KnowledgeDeckCopy.tailoredHelp))
             }
+            Section {
+                ForEach(KnowledgeTopic.allCases.filter { !$0.isTailored || enabledTopics.contains($0) }) { topic in
+                    Toggle(isOn: Binding(get: { preferences?.interests.contains(topic) ?? false },
+                                         set: { setInterest(topic, interested: $0) })) {
+                        Label(env.s(topic.title), systemImage: topic.deckIcon)
+                    }
+                    .disabled(preferences == nil)
+                    .tint(BadanColor.primary)
+                    .accessibilityIdentifier("knowledgeDeck.interest." + topic.id)
+                }
+                if preferences?.reviews.isEmpty == false {
+                    Button(env.s(KnowledgeDeckCopy.resetLearning)) {
+                        guard var next = preferences else { return }
+                        next.resetLearning()
+                        if update(next) { lastReview = nil }
+                    }
+                }
+            } header: {
+                Text(env.s(KnowledgeDeckCopy.interests))
+            } footer: {
+                Text(env.s(KnowledgeDeckCopy.interestsHelp))
+            }
             if preferencesError || preferences == nil {
                 Section { preferenceNotice }
             }
@@ -378,6 +434,15 @@ struct KnowledgeDeckScreen: View {
     }
 
     private func load() {
+        let now = env.now()
+        let today = DayAttribution.localDayKey(now, tz: TimeZone.current.identifier)
+        if today != dayKey {
+            dayKey = today
+            rankingDate = now
+            reviewed.removeAll()
+            lastReview = nil
+            revealed = KnowledgeDeckRanking.pageSize
+        }
         // An app-level data reset can purge the preferences database. Always reread on invalidation.
         let previous = preferences
         preferences = try? preferenceStore.load()
@@ -388,6 +453,12 @@ struct KnowledgeDeckScreen: View {
         }
         cards = KnowledgeFeed.load(env, topics: enabledTopics, hiddenTopics: preferences?.hiddenTopics ?? [])
         didLoad = true
+    }
+
+    private func refreshDay() {
+        if DayAttribution.localDayKey(env.now(), tz: TimeZone.current.identifier) != dayKey {
+            load()
+        }
     }
 
     @discardableResult private func update(_ next: KnowledgeDeckPreferences) -> Bool {
@@ -404,30 +475,36 @@ struct KnowledgeDeckScreen: View {
 
     private func review(_ card: KnowledgeCard, save: Bool) {
         guard nextCards.first?.id == card.id else { return }
-        let priorSaved = preferences?.savedCardIDs
+        let prior = preferences
         departingEdge = save == (layoutDirection == .leftToRight) ? .trailing : .leading
         withAnimation(motion) {
-            if save {
-                guard var next = preferences else { return }
-                next.save(card.id)
+            if var next = preferences {
+                if save { next.save(card.id) }
+                next.record(card, saved: save, at: env.now(), day: dayKey)
                 guard update(next) else { return }
+            } else if save {
+                return
             }
             reviewed.insert(card.id)
-            lastReview = Review(id: card.id, previousSaved: save ? priorSaved : nil)
+            lastReview = Review(id: card.id, previousPreferences: prior)
         }
     }
 
     private func undo() {
         guard let lastReview else { return }
         withAnimation(motion) {
-            if let previousSaved = lastReview.previousSaved {
-                guard var next = preferences else { return }
-                next.savedCardIDs = previousSaved
-                guard update(next) else { return }
+            if let previous = lastReview.previousPreferences {
+                guard update(previous) else { return }
             }
             reviewed.remove(lastReview.id)
             self.lastReview = nil
         }
+    }
+
+    private func setInterest(_ topic: KnowledgeTopic, interested: Bool) {
+        guard var next = preferences else { return }
+        if interested { next.interests.insert(topic) } else { next.interests.remove(topic) }
+        if update(next) { lastReview = nil }
     }
 
     private func setTopic(_ topic: KnowledgeTopic, enabled: Bool) {

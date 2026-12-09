@@ -78,9 +78,10 @@ struct KnowledgeCard: Identifiable, Sendable {
     var evidence: KnowledgeEvidence? = nil
     var sourceURL: URL? = nil
     var bodyContext: KnowledgeBodyContext? = nil
+    var dependentTopics: Set<KnowledgeTopic> = []
 
     func isVisible(hiding topics: Set<KnowledgeTopic>) -> Bool {
-        guard !topics.contains(topic) else { return false }
+        guard !topics.contains(topic), topics.isDisjoint(with: dependentTopics) else { return false }
         switch id {
         case "general.pulse-after-short-sleep", "B001", "B004": return !topics.contains(.sleep)
         case "general.steps-and-pulse": return !topics.contains(.movement)
