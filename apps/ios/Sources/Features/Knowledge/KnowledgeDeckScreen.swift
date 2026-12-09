@@ -49,6 +49,7 @@ struct KnowledgeDeckScreen: View {
     @State private var revealed = KnowledgeDeckRanking.pageSize
     @State private var mode = Mode.explore
     @State private var presentedSheet: PresentedSheet?
+    @State private var showInterests = false
     @State private var didLoad = false
     @State private var preferencesError = false
     @State private var departingEdge: Edge = .leading
@@ -160,7 +161,7 @@ struct KnowledgeDeckScreen: View {
                 .tint(BadanColor.primary)
                 .accessibilityIdentifier("knowledgeDeck.askBadan")
                 Button {
-                    presentedSheet = .topics
+                    openTopics()
                 } label: {
                     Label(env.s(KnowledgeDeckCopy.topicsAndInterests), systemImage: "slider.horizontal.3")
                 }
@@ -228,7 +229,7 @@ struct KnowledgeDeckScreen: View {
         } else if filteredCards.isEmpty {
             EmptyStateView(icon: "rectangle.on.rectangle", title: env.s(KnowledgeDeckCopy.emptyTitle),
                            message: env.s(KnowledgeDeckCopy.emptyMessage),
-                           actionTitle: env.s(KnowledgeDeckCopy.topics)) { presentedSheet = .topics }
+                           actionTitle: env.s(KnowledgeDeckCopy.topics), action: openTopics)
         } else if !remainingCards.isEmpty {
             EmptyStateView(icon: "rectangle.on.rectangle", title: env.s(KnowledgeDeckCopy.batchComplete),
                            message: env.s(KnowledgeDeckCopy.batchHelp))
@@ -411,7 +412,24 @@ struct KnowledgeDeckScreen: View {
 
     private var interestSettings: some View {
         Section {
-            DisclosureGroup {
+            Button {
+                withAnimation(motion) { showInterests.toggle() }
+            } label: {
+                HStack {
+                    Label(env.s(KnowledgeDeckCopy.interests), systemImage: "star")
+                        .foregroundStyle(BadanColor.textPrimary)
+                    Spacer()
+                    Image(systemName: showInterests ? "chevron.down" : "chevron.forward")
+                        .font(BadanFont.caption)
+                        .foregroundStyle(BadanColor.textSecondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: BadanSpace.touchMin)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("knowledgeDeck.interests")
+            if showInterests {
                 let hidden = preferences?.hiddenTopics ?? []
                 let available = KnowledgeTopic.allCases.filter { topic in
                     !hidden.contains(topic) && (!topic.isTailored || enabledTopics.contains(topic))
@@ -429,13 +447,15 @@ struct KnowledgeDeckScreen: View {
                         if update(next) { lastReview = nil }
                     }
                 }
-            } label: {
-                Label(env.s(KnowledgeDeckCopy.interests), systemImage: "star")
             }
-            .accessibilityIdentifier("knowledgeDeck.interests")
         } footer: {
             Text(env.s(KnowledgeDeckCopy.interestsHelp))
         }
+    }
+
+    private func openTopics() {
+        showInterests = false
+        presentedSheet = .topics
     }
 
     private func selectionButton(_ topic: KnowledgeTopic, selected: Bool, id: String,
