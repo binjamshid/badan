@@ -150,11 +150,9 @@ struct MainTabView: View {
                 env.pendingDeepLink = nil
             }
         }
-        // STUB-01/COMP-06: `safeAreaInset` on the `TabView` itself places the banner directly
-        // above the tab bar (each tab's own content gets the matching bottom inset reserved
-        // automatically) rather than floating over it — chosen over a plain `.overlay` so it
-        // never has to guess the tab bar's height across devices/Dynamic Type sizes.
-        .safeAreaInset(edge: .bottom) {
+        // Reserve space above the navigation content. A bottom inset on TabView overlaps
+        // the floating iOS tab bar, covering the upper part of its touch targets.
+        .safeAreaInset(edge: .top) {
             if showSampleDataBanner {
                 // STUB-01/COMP-06: the banner itself stays purely presentational (see its own
                 // doc — no dismiss control) — tappability and what tapping it opens are both
