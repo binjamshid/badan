@@ -359,9 +359,9 @@ enum TailoredKnowledgeCards {
             var usedDates: Set<Date> = []
             for period in episodes where period.provenance.measuredTimezone == source.timeZone {
                 let start = calendar.startOfDay(for: period.startAt)
-                let previous = (-3 ... -1).map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
-                let following = (4...6).map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
-                let range = Set(previous + following)
+                let previous: [Date] = (-3 ... -1).map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
+                let following: [Date] = (4...6).map { DayAttribution.addingDays($0, to: start, tz: source.timeZone) }
+                let range = Set(previous).union(following)
                 guard range.isDisjoint(with: usedDates), let priorDate = previous.last, let laterDate = following.last,
                       DayAttribution.addingDays(1, to: laterDate, tz: source.timeZone) <= now,
                       !periods.contains(where: { other in
