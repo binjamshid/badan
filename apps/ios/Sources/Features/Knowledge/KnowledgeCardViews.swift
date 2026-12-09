@@ -254,6 +254,9 @@ struct KnowledgeCardHistoryScreen: View {
                     .font(BadanFont.sectionTitle)
                     .accessibilityAddTraits(.isHeader)
                 Text(env.s(evidence.context)).font(BadanFont.body)
+                if let regimenLabel = evidence.regimenLabel {
+                    labeledValue(KnowledgeDeckCopy.medication, regimenLabel)
+                }
                 labeledValue(KnowledgeDeckCopy.source, env.s(evidence.source))
                 Text(env.s(evidence.confidence.title))
                     .font(BadanFont.body.weight(.semibold))

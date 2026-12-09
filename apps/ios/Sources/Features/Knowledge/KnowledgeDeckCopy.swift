@@ -42,6 +42,7 @@ enum KnowledgeDeckCopy {
     static let tailoredUnavailable = LocalizedString(en: "Enable Sensitive Records in Settings to use personal logs for cards.",
                                                     ar: "فعّل السجلات الحساسة في الإعدادات لاستخدام سجلاتك الشخصية في البطاقات.")
     static let source = LocalizedString(en: "Source", ar: "المصدر")
+    static let medication = LocalizedString(en: "Logged medication", ar: "الدواء المسجّل")
     static let readSource = LocalizedString(en: "Read the source", ar: "اقرأ المصدر")
     static let howCompared = LocalizedString(en: "How Badan compared these records", ar: "كيف قارن بدن هذه السجلات")
     static let observations = LocalizedString(en: "Observations", ar: "المشاهدات")

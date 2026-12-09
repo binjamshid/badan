@@ -42,6 +42,7 @@ final class TailoredKnowledgeCardsTests: XCTestCase {
         XCTAssertEqual(evidence.comparison.median, 420)
         XCTAssertEqual(evidence.confidence, .moderate)
         XCTAssertEqual(evidence.timeZoneID, tz)
+        XCTAssertEqual(evidence.regimenLabel, "Fixture")
         XCTAssertTrue(cards.contains { $0.id == "B007" })
         XCTAssertTrue(try load(env, topics: []).isEmpty)
         env.update { $0.hiddenMetricIds = [MetricID.timeAsleep] }

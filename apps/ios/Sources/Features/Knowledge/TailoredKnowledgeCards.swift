@@ -158,7 +158,12 @@ enum TailoredKnowledgeCards {
             let b = right.1.last?.scheduled ?? .distantPast
             return a == b ? left.0.id < right.0.id : a > b
         }
-        guard let (_, doses) = eligible.first else { return [] }
+        guard let (regimen, doses) = eligible.first else { return [] }
+        let regimenLabel = [Optional(regimen.name), regimen.strength, regimen.form].compactMap { $0 }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        guard !regimenLabel.isEmpty else { return [] }
 
         var cards: [KnowledgeCard] = []
         let byEvening = Dictionary(grouping: nights, by: \.evening)
@@ -185,7 +190,7 @@ enum TailoredKnowledgeCards {
                 context: .init(
                     en: "Compared matched weekdays for one scheduled medication using the same sleep source and time zone. The logged time is when you marked the dose as taken.",
                     ar: "تمت مقارنة أيام الأسبوع المتماثلة لدواء مجدول واحد باستخدام مصدر النوم والمنطقة الزمنية نفسيهما. وقت التسجيل هو وقت تأكيد تناول الجرعة."
-                ), timeZoneID: paired.source.timeZone
+                ), timeZoneID: paired.source.timeZone, regimenLabel: regimenLabel
            ), let change = delta(evidence, minimum: 25) {
             cards.append(KnowledgeCard(
                 id: "B001", topic: .medication, rank: 1,
@@ -220,7 +225,7 @@ enum TailoredKnowledgeCards {
             context: .init(
                 en: "Each point is the time between the scheduled slot and marking it as taken for one medication. Days without a confirmation are absent.",
                 ar: "تمثّل كل نقطة الوقت بين الموعد وتأكيد تناول جرعة دواء واحد. لا تظهر الأيام التي لم تُؤكّد فيها الجرعة."
-            ), timeZoneID: localDoses.first?.event.tzId
+            ), timeZoneID: localDoses.first?.event.tzId, regimenLabel: regimenLabel
         ), let change = delta(evidence, minimum: 20) {
             cards.append(KnowledgeCard(
                 id: "B007", topic: .medication, rank: 7,
@@ -508,7 +513,7 @@ enum TailoredKnowledgeCards {
         // these retrospective cohorts can reflect unrecorded context or selection effects.
         KnowledgeEvidence(current: evidence.current, comparison: evidence.comparison, confidence: .moderate,
                           unit: evidence.unit, source: evidence.source, context: evidence.context,
-                          timeZoneID: evidence.timeZoneID)
+                          timeZoneID: evidence.timeZoneID, regimenLabel: evidence.regimenLabel)
     }
 
     private static func minutesDifference(_ difference: Double, more: LocalizedString, less: LocalizedString) -> LocalizedString {

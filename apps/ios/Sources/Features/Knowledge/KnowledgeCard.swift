@@ -65,6 +65,7 @@ struct KnowledgeEvidence: Sendable {
     let source: LocalizedString
     let context: LocalizedString
     var timeZoneID: String? = nil
+    var regimenLabel: String? = nil
 }
 
 struct KnowledgeCard: Identifiable, Sendable {
@@ -89,7 +90,8 @@ enum KnowledgeComparison {
         context: LocalizedString,
         minimumPerGroup: Int = 5,
         strongPerGroup: Int = 12,
-        timeZoneID: String? = nil
+        timeZoneID: String? = nil,
+        regimenLabel: String? = nil
     ) -> KnowledgeEvidence? {
         let current = normalized(current)
         let comparison = normalized(comparison)
@@ -101,7 +103,8 @@ enum KnowledgeComparison {
             && direction != 0
             && repeats(current, comparison, direction: direction)
         return KnowledgeEvidence(current: current, comparison: comparison, confidence: confident ? .strong : .moderate,
-                                 unit: unit, source: source, context: context, timeZoneID: timeZoneID)
+                                 unit: unit, source: source, context: context, timeZoneID: timeZoneID,
+                                 regimenLabel: regimenLabel)
     }
 
     private static func normalized(_ group: KnowledgeGroup) -> KnowledgeGroup {
