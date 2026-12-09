@@ -3,11 +3,17 @@ import Foundation
 /// Read only. Opening the deck neither prompts for new Health access nor writes health history.
 @MainActor
 enum KnowledgeFeed {
-    static func load(_ env: AppEnvironment, topics: Set<KnowledgeTopic>) -> [KnowledgeCard] {
-        let general = (try? GeneralKnowledgeCards.load(env)) ?? []
+    static func load(_ env: AppEnvironment, topics: Set<KnowledgeTopic>,
+                     hiddenTopics: Set<KnowledgeTopic> = []) -> [KnowledgeCard] {
         let tailored = env.profile.sensitiveModulesEnabled
             ? (try? TailoredKnowledgeCards.load(env, topics: topics)) ?? [] : []
-        return ranked(general + tailored.filter { topics.contains($0.topic) } + education)
+        let eligibleTailored = tailored.filter { topics.contains($0.topic) }
+        let comparisons = (try? GeneralKnowledgeCards.load(
+            env, tailored: eligibleTailored,
+            includeFatigue: env.profile.sensitiveModulesEnabled && topics.contains(.symptoms),
+            hiddenTopics: hiddenTopics
+        )) ?? KnowledgeBodyInterpretation.apply(to: eligibleTailored, hiddenTopics: hiddenTopics)
+        return ranked(comparisons + education.filter { $0.isVisible(hiding: hiddenTopics) })
     }
 
     static func ranked(_ cards: [KnowledgeCard]) -> [KnowledgeCard] {
@@ -21,7 +27,8 @@ enum KnowledgeFeed {
     private static func priority(_ card: KnowledgeCard) -> Int {
         guard let evidence = card.evidence else { return 300 + card.rank }
         // Topically relevant personal findings and repeatable comparisons earn a modest boost.
-        return card.rank - (card.topic.isTailored ? 3 : 0) - (evidence.confidence == .strong ? 4 : 0)
+        let relatedChange = card.bodyContext?.companion?.evidence.confidence == .strong ? 2 : 0
+        return card.rank - (card.topic.isTailored ? 3 : 0) - (evidence.confidence == .strong ? 4 : 0) - relatedChange
     }
 
     private static var education: [KnowledgeCard] {

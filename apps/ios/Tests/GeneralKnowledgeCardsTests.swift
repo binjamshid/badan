@@ -51,6 +51,96 @@ final class GeneralKnowledgeCardsTests: XCTestCase {
         XCTAssertFalse(cards.contains { $0.id == "general.recorded-steps" })
     }
 
+    func testSleepContextUsesSameDatesAndRespectsHiddenCompanionTopic() throws {
+        let pulse = (1...42).map { ago in
+            reading(metric: MetricID.restingHeartRate, daysAgo: ago,
+                    value: ago > 35 ? 180 : ago <= 7 ? 65 : 60)
+        }
+        let nights = sleepNights()
+        let input = [MetricID.restingHeartRate: pulse]
+        let card = try XCTUnwrap(GeneralKnowledgeCards.build(history: history, nights: nights,
+            intervals: input, sourceNames: [watch: "Test Watch"]).first { $0.id == "general.sleep-duration" })
+        let body = try XCTUnwrap(card.bodyContext)
+        let companion = try XCTUnwrap(body.companion)
+        XCTAssertTrue(body.meaning.en.contains("daytime energy"))
+        XCTAssertTrue(body.hypothesis?.en.contains("occurred together") == true)
+        XCTAssertEqual(companion.evidence.current.median, 65)
+        XCTAssertEqual(companion.evidence.comparison.median, 60)
+        XCTAssertEqual(companion.evidence.comparison.points.count, 28)
+
+        let hidden = GeneralKnowledgeCards.build(history: history, nights: nights, intervals: input,
+            sourceNames: [:], hiddenTopics: [.heart]).first { $0.id == card.id }
+        XCTAssertNotNil(hidden?.bodyContext)
+        XCTAssertNil(hidden?.bodyContext?.companion)
+    }
+
+    func testFatigueContextRepresentsAgreementAndDisagreementInTheUsersRatings() throws {
+        for currentRating in [3.0, 7.0] {
+            let fatigue = (1...35).map { ago in
+                KnowledgePoint(date: day(ago), value: ago <= 7 ? currentRating : 5)
+            }
+            let cards = GeneralKnowledgeCards.build(history: history, nights: sleepNights(),
+                intervals: [:], sourceNames: [:], fatigue: fatigue)
+            let body = try XCTUnwrap(cards.first { $0.id == "general.sleep-duration" }?.bodyContext)
+            XCTAssertEqual(body.companion?.evidence.current.median, currentRating)
+            XCTAssertTrue(body.hypothesis?.en.contains(currentRating == 7 ? "expected direction" : "other way") == true)
+        }
+    }
+
+    func testCompanionRequiresCoverageFromOneSourceAcrossBothGroups() throws {
+        let pulse = (1...35).map { ago in
+            reading(metric: MetricID.restingHeartRate, daysAgo: ago,
+                    value: ago <= 7 ? 85 : 60, device: ago <= 7 ? "different device" : watch)
+        }
+        let sparseFatigue = (1...35).filter { $0 > 7 || $0 < 5 }.map { ago in
+            KnowledgePoint(date: day(ago), value: 7)
+        }
+        let cards = GeneralKnowledgeCards.build(history: history, nights: sleepNights(),
+            intervals: [MetricID.restingHeartRate: pulse], sourceNames: [:], fatigue: sparseFatigue)
+        let body = try XCTUnwrap(cards.first { $0.id == "general.sleep-duration" }?.bodyContext)
+        XCTAssertNil(body.companion)
+        XCTAssertTrue(body.followUp.en.contains("Notice whether"))
+    }
+
+    func testCompanionDoesNotInferARelationshipWhenThePrimaryChangeReversesOnSharedDates() throws {
+        let nights = sleepNights(recent: [290, 300, 310, 315, 440, 440, 440], baseline: 380)
+        let pulse = (3...35).map { ago in
+            reading(metric: MetricID.restingHeartRate, daysAgo: ago, value: ago <= 7 ? 66 : 60)
+        }
+        let cards = GeneralKnowledgeCards.build(history: history, nights: nights,
+            intervals: [MetricID.restingHeartRate: pulse], sourceNames: [:])
+        let body = try XCTUnwrap(cards.first { $0.id == "general.sleep-duration" }?.bodyContext)
+        XCTAssertEqual(body.companion?.evidence.current.points.count, 5)
+        XCTAssertNil(body.hypothesis)
+    }
+
+    func testHiddenSleepAlsoHidesCardsWithAnotherTopicThatCompareSleep() {
+        let title = LocalizedString(en: "Test", ar: "اختبار")
+        let card = KnowledgeCard(id: "B001", topic: .medication, rank: 1, title: title, summary: title)
+        XCTAssertTrue(KnowledgeBodyInterpretation.apply(to: [card], hiddenTopics: [.sleep]).isEmpty)
+        XCTAssertEqual(KnowledgeBodyInterpretation.apply(to: [card], hiddenTopics: [.heart]).count, 1)
+    }
+
+    func testFatiguePointsRequireAnExplicitDaytimeReportAndMatchSampleMode() {
+        let noon: TimeInterval = 12 * 3600
+        func diary(_ id: String, day ago: Int, hour: TimeInterval = 0, severity: Int = 4) -> SymptomEntry {
+            let date = day(ago).addingTimeInterval(noon + hour * 3600)
+            return SymptomEntry(id: id, symptomId: "fatigue", severity: severity, occurredAt: date,
+                                tzId: history.timeZone, updatedAt: date, originDeviceId: watch)
+        }
+        let entries = [diary("one", day: 1, severity: 0), diary("duplicate-1", day: 2),
+                       diary("duplicate-2", day: 2), diary("night", day: 3, hour: -7),
+                       diary("demo-tired", day: 4), diary("before-wake", day: 5)]
+        var sleepEnds = Dictionary(uniqueKeysWithValues: (1...4).map { ago in
+            (day(ago), day(ago).addingTimeInterval(8 * 3600))
+        })
+        sleepEnds[day(5)] = day(5).addingTimeInterval(16 * 3600)
+        XCTAssertEqual(GeneralKnowledgeCards.fatiguePoints(entries, history: history, sampleMode: false, sleepEndByDay: sleepEnds),
+                       [KnowledgePoint(date: day(1), value: 0)])
+        XCTAssertEqual(GeneralKnowledgeCards.fatiguePoints(entries, history: history, sampleMode: true, sleepEndByDay: sleepEnds),
+                       [KnowledgePoint(date: day(4), value: 4)])
+    }
+
     func testAwakeTimeRequiresExplicitCoveredStages() throws {
         let afterSixHours = 6.0 * 3600
         let sleep = stage(.light, 0, 3600, seq: 0)
@@ -90,6 +180,16 @@ final class GeneralKnowledgeCardsTests: XCTestCase {
         GeneralKnowledgeCards.build(history: history, nights: [],
                                     intervals: [MetricID.restingHeartRate: rows], sourceNames: [watch: "Test Watch"])
             .first { $0.id == "general.resting-pulse" }
+    }
+
+    private func sleepNights(recent: [Double] = Array(repeating: 360, count: 7),
+                             baseline: Double = 420) -> [GeneralKnowledgeCards.Night] {
+        (1...35).map { ago in
+            let date = day(ago)
+            return GeneralKnowledgeCards.Night(day: date,
+                source: .init(provenance(at: date, device: watch)),
+                minutes: ago <= 7 ? recent[ago - 1] : baseline, onset: nil, waking: nil, awake: nil, sessions: [])
+        }
     }
 
     private func day(_ ago: Int) -> Date {

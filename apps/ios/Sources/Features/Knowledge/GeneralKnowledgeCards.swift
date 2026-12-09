@@ -4,7 +4,8 @@ import Foundation
 /// calendar day or night and keeps the source, device, and sample-data status fixed.
 enum GeneralKnowledgeCards {
     @MainActor
-    static func load(_ env: AppEnvironment) throws -> [KnowledgeCard] {
+    static func load(_ env: AppEnvironment, tailored: [KnowledgeCard] = [],
+                     includeFatigue: Bool = false, hiddenTopics: Set<KnowledgeTopic> = []) throws -> [KnowledgeCard] {
         let history = History(now: env.now(), timeZone: TimeZone.current.identifier)
         let sampleMode = SeedController.isDemoDataActive
         let hidden = Set(env.profile.hiddenMetricIds)
@@ -30,8 +31,15 @@ enum GeneralKnowledgeCards {
                     && history.isLocal(row.tzId) && row.coverage >= 0.75 && row.value.isFinite
             }
         }
+        let symptoms = includeFatigue
+            ? (try? env.logging.symptoms(from: history.readStart, to: history.today)) ?? [] : []
+        let sleepEndByDay = Dictionary(uniqueKeysWithValues: nights.compactMap { night in
+            night.sessions.last.map { (night.day, $0.endAt) }
+        })
         return build(history: history, nights: nights, intervals: inputs, sourceNames: names,
-                     awakeVisible: !hidden.contains(MetricID.sleepAwake))
+                     awakeVisible: !hidden.contains(MetricID.sleepAwake), tailored: tailored,
+                     fatigue: fatiguePoints(symptoms, history: history, sampleMode: sampleMode, sleepEndByDay: sleepEndByDay),
+                     hiddenTopics: hiddenTopics)
     }
 
     // At most three completed week windows are considered, newest first. Each is compared with
@@ -258,7 +266,8 @@ enum GeneralKnowledgeCards {
     }
 
     static func build(history: History, nights: [Night], intervals: [String: [IntervalRecord]],
-                      sourceNames: [String: String], awakeVisible: Bool = true) -> [KnowledgeCard] {
+                      sourceNames: [String: String], awakeVisible: Bool = true, tailored: [KnowledgeCard] = [],
+                      fatigue: [KnowledgePoint] = [], hiddenTopics: Set<KnowledgeTopic> = []) -> [KnowledgeCard] {
         var cards: [KnowledgeCard] = []
         let sleepLength = nights.map { DailyReading(point: .init(date: $0.day, value: $0.minutes), source: $0.source) }
         let sleepStart = nights.compactMap { night in
@@ -298,7 +307,37 @@ enum GeneralKnowledgeCards {
                 cards.append(card)
             }
         }
-        return cards.sorted { $0.rank < $1.rank }
+        var series: [KnowledgeBodyInterpretation.Signal: [KnowledgeBodyInterpretation.Series]] = [:]
+        for (signal, readings) in [(KnowledgeBodyInterpretation.Signal.sleep, sleepLength), (.pulse, pulse),
+                                   (.breathing, breathing), (.steps, steps)] {
+            let sources = Dictionary(grouping: readings, by: \.source)
+            series[signal] = sources.sorted { $0.key.sortKey < $1.key.sortKey }.map { entry in
+                .init(source: entry.key.label(names: sourceNames), points: entry.value.map(\.point))
+            }
+        }
+        if !fatigue.isEmpty {
+            series[.fatigue] = [.init(source: .init(en: "Fatigue diary", ar: "سجل التعب"), points: fatigue)]
+        }
+        return KnowledgeBodyInterpretation.apply(to: cards.sorted { $0.rank < $1.rank } + tailored,
+                                                  series: series, timeZoneID: history.timeZone,
+                                                  hiddenTopics: hiddenTopics)
+    }
+
+    static func fatiguePoints(_ entries: [SymptomEntry], history: History, sampleMode: Bool,
+                              sleepEndByDay: [Date: Date]) -> [KnowledgePoint] {
+        let daytime = entries.filter { entry in
+            entry.symptomId == "fatigue" && (0...10).contains(entry.severity)
+                && entry.id.hasPrefix("demo-") == sampleMode && history.isLocal(entry.tzId)
+                && history.contains(entry.occurredAt)
+                && (10..<18).contains(history.calendar.component(.hour, from: entry.occurredAt))
+        }
+        return Dictionary(grouping: daytime, by: { history.day($0.occurredAt) }).compactMap { day, group in
+            // Keep one daytime report per day. Multiple entries may be prompted by an unusually
+            // difficult day and cannot be treated as additional independent observations.
+            guard group.count == 1, let report = group.first, let sleepEnd = sleepEndByDay[day],
+                  report.occurredAt >= sleepEnd else { return nil }
+            return KnowledgePoint(date: day, value: Double(report.severity))
+        }.sorted { $0.date < $1.date }
     }
 
     private static func trend(_ rule: Rule, readings: [DailyReading], windows: [Window],

@@ -77,6 +77,17 @@ struct KnowledgeCard: Identifiable, Sendable {
     let summary: LocalizedString
     var evidence: KnowledgeEvidence? = nil
     var sourceURL: URL? = nil
+    var bodyContext: KnowledgeBodyContext? = nil
+
+    func isVisible(hiding topics: Set<KnowledgeTopic>) -> Bool {
+        guard !topics.contains(topic) else { return false }
+        switch id {
+        case "general.pulse-after-short-sleep", "B001", "B004": return !topics.contains(.sleep)
+        case "general.steps-and-pulse": return !topics.contains(.movement)
+        case "B015", "B022": return !topics.contains(.heart)
+        default: return true
+        }
+    }
 }
 
 enum KnowledgeComparison {

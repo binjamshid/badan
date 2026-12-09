@@ -386,7 +386,7 @@ struct KnowledgeDeckScreen: View {
             reviewed.removeAll()
             lastReview = nil
         }
-        cards = KnowledgeFeed.load(env, topics: enabledTopics)
+        cards = KnowledgeFeed.load(env, topics: enabledTopics, hiddenTopics: preferences?.hiddenTopics ?? [])
         didLoad = true
     }
 
@@ -439,8 +439,6 @@ struct KnowledgeDeckScreen: View {
         }
         guard update(next) else { return }
         lastReview = nil
-        if topic.isTailored {
-            cards = KnowledgeFeed.load(env, topics: self.enabledTopics)
-        }
+        cards = KnowledgeFeed.load(env, topics: self.enabledTopics, hiddenTopics: next.hiddenTopics)
     }
 }

@@ -8,6 +8,7 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         let app = launch()
         openDeck(in: app)
         let firstCardID = currentCard(in: app).identifier
+        XCTAssertTrue(app.staticTexts["knowledgeDeck.bodyContext"].waitForExistence(timeout: 5))
         recordScreenshot("Badan sample card", in: app)
 
         currentCard(in: app).swipeLeft()
@@ -31,6 +32,9 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Evidence"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Sample records"].exists)
         XCTAssertTrue(app.staticTexts["Observations"].exists)
+        XCTAssertTrue(app.staticTexts["What this may mean for you"].exists)
+        XCTAssertTrue(app.staticTexts["What to look for"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["knowledgeDeck.relatedReading"].exists)
         recordScreenshot("Badan sample evidence", in: app)
         let close = button("closeHistory", in: app)
         XCTAssertTrue(close.waitForExistence(timeout: 5))
@@ -62,11 +66,11 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         button("topics", in: app).tap()
         XCTAssertTrue(app.navigationBars["Topics"].waitForExistence(timeout: 5))
 
-        let sleep = app.switches["knowledgeDeck.topic.sleep"]
-        XCTAssertTrue(sleep.waitForExistence(timeout: 5))
-        let oldValue = sleep.value as? String ?? "1"
+        let movement = app.switches["knowledgeDeck.topic.movement"]
+        XCTAssertTrue(movement.waitForExistence(timeout: 5))
+        let oldValue = movement.value as? String ?? "1"
         let newValue = oldValue == "1" ? "0" : "1"
-        setSwitch(sleep, to: newValue, in: app)
+        setSwitch(movement, to: newValue, in: app)
         let medications = app.switches["knowledgeDeck.topic.medication"]
         XCTAssertTrue(medications.exists)
         XCTAssertEqual(medications.value as? String, "0", "Personal topics opt in individually.")
@@ -98,9 +102,9 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         app.launch()
         openDeck(in: app)
         button("topics", in: app).tap()
-        XCTAssertTrue(sleep.waitForExistence(timeout: 5))
-        XCTAssertEqual(sleep.value as? String, newValue)
-        setSwitch(sleep, to: oldValue, in: app)
+        XCTAssertTrue(movement.waitForExistence(timeout: 5))
+        XCTAssertEqual(movement.value as? String, newValue)
+        setSwitch(movement, to: oldValue, in: app)
     }
 
     @MainActor

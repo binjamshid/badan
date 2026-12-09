@@ -22,14 +22,27 @@ struct KnowledgeDeckCardView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
 
-                if let evidence = card.evidence {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: BadanSpace.space2) {
-                            values(evidence)
-                        }
+                if card.evidence != nil {
+                    if let context = card.bodyContext {
                         VStack(alignment: .leading, spacing: BadanSpace.space2) {
-                            values(evidence)
+                            Text(env.s(KnowledgeDeckCopy.bodyMeaning))
+                                .font(BadanFont.chip)
+                                .foregroundStyle(BadanColor.primary)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityIdentifier("knowledgeDeck.bodyContext")
+                            Text(env.s(context.meaning))
+                                .font(BadanFont.bodyCompact)
+                                .foregroundStyle(BadanColor.textPrimary)
+                            if let specificContext = context.hypothesis ?? context.companion?.observation {
+                                Text(env.s(specificContext))
+                                    .font(BadanFont.caption)
+                                    .foregroundStyle(BadanColor.textSecondary)
+                            }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(BadanSpace.space4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BadanColor.surfaceElevated, in: RoundedRectangle(cornerRadius: BadanRadius.control))
                     }
 
                     Button(action: showHistory) {
@@ -76,32 +89,6 @@ struct KnowledgeDeckCardView: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func values(_ evidence: KnowledgeEvidence) -> some View {
-        valueTile(evidence.current, evidence: evidence, systemImage: "circle.fill")
-        valueTile(evidence.comparison, evidence: evidence, systemImage: "diamond")
-    }
-
-    private func valueTile(_ group: KnowledgeGroup, evidence: KnowledgeEvidence, systemImage: String) -> some View {
-        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language, timeZoneID: evidence.timeZoneID)
-        return VStack(alignment: .leading, spacing: BadanSpace.space1) {
-            Label(env.s(group.label), systemImage: systemImage)
-                .font(BadanFont.caption)
-                .foregroundStyle(BadanColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(format.value(group.median, unit: evidence.unit))
-                .font(BadanFont.sectionTitle.monospacedDigit())
-                .foregroundStyle(BadanColor.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(format.dates(group))
-                .font(BadanFont.caption)
-                .foregroundStyle(BadanColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(BadanSpace.space3)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(BadanColor.surfaceElevated, in: RoundedRectangle(cornerRadius: BadanRadius.control))
-        .accessibilityElement(children: .combine)
-    }
 }
 
 struct KnowledgeCardHistoryScreen: View {
@@ -124,6 +111,9 @@ struct KnowledgeCardHistoryScreen: View {
                         .foregroundStyle(BadanColor.textSecondary)
                 }
                 if let evidence = card.evidence {
+                    if let context = card.bodyContext {
+                        bodyContext(context)
+                    }
                     timeline(evidence)
                     method(evidence)
                 }
@@ -146,6 +136,54 @@ struct KnowledgeCardHistoryScreen: View {
                 Button(env.s(KnowledgeDeckCopy.done)) { dismiss() }
                     .accessibilityIdentifier("knowledgeDeck.closeHistory")
             }
+        }
+    }
+
+    private func bodyContext(_ context: KnowledgeBodyContext) -> some View {
+        BadanCard {
+            VStack(alignment: .leading, spacing: BadanSpace.space4) {
+                Text(env.s(KnowledgeDeckCopy.bodyMeaning))
+                    .font(BadanFont.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(env.s(context.meaning)).font(BadanFont.body)
+                if let companion = context.companion {
+                    let evidence = companion.evidence
+                    let format = KnowledgeEvidenceFormat(format: env.format, language: env.language,
+                                                         timeZoneID: evidence.timeZoneID)
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: BadanSpace.space3) {
+                            group(evidence.current, evidence: evidence, format: format, systemImage: "circle.fill",
+                                  tint: BadanColor.primary)
+                            Divider()
+                            group(evidence.comparison, evidence: evidence, format: format, systemImage: "diamond.fill",
+                                  tint: BadanColor.textSecondary)
+                            labeledValue(KnowledgeDeckCopy.source, env.s(evidence.source))
+                            Text(env.s(evidence.confidence.title)).font(BadanFont.link)
+                            Text(env.s(evidence.context)).font(BadanFont.caption)
+                        }
+                        .padding(.top, BadanSpace.space2)
+                    } label: {
+                        VStack(alignment: .leading, spacing: BadanSpace.space1) {
+                            Text(env.s(KnowledgeDeckCopy.relatedReading)).font(BadanFont.link)
+                            Text(env.s(companion.observation)).font(BadanFont.bodyCompact)
+                        }
+                    }
+                    .accessibilityIdentifier("knowledgeDeck.relatedReading")
+                }
+                if let hypothesis = context.hypothesis {
+                    Text(env.s(hypothesis)).font(BadanFont.body)
+                }
+                Text(env.s(KnowledgeDeckCopy.lookFor))
+                    .font(BadanFont.link)
+                    .accessibilityAddTraits(.isHeader)
+                Text(env.s(context.followUp)).font(BadanFont.body)
+                if let url = context.sourceURL {
+                    Link(env.s(KnowledgeDeckCopy.readHealthContext), destination: url)
+                        .font(BadanFont.link)
+                        .frame(minHeight: BadanSpace.touchMin)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
