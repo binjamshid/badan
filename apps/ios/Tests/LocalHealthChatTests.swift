@@ -14,13 +14,26 @@ final class LocalHealthChatTests: XCTestCase {
 
     func testFollowUpUsesVisibleCardAndRetainsRequestedSection() {
         let cards = [card("card-a", topic: .sleep, title: "Sleep timing"),
-                     card("card-b", topic: .movement, title: "Daily steps")]
+                     card("card-b", topic: .movement, title: "Daily steps", measured: true)]
         XCTAssertEqual(LocalHealthChat.knownAnswer(to: "How many readings and what dates?",
             cards: cards, previousID: "card-b"), .card("card-b", .evidence))
         XCTAssertEqual(LocalHealthChat.knownAnswer(to: "What does that mean?",
             cards: cards, previousID: "card-b"), .card("card-b", .meaning))
         XCTAssertNil(LocalHealthChat.knownAnswer(to: "How many readings?",
             cards: cards, previousID: "removed-card"))
+    }
+
+    func testNamedMeasurementDoesNotSubstituteAnotherSignalOrEducation() {
+        let title = LocalizedString(en: "heart rate variability", ar: "تباين نبض القلب")
+        let pulse = card("general.resting-pulse", topic: .heart, title: "Resting pulse", measured: true)
+        let hrv = card("general.hrv-during-sleep", topic: .heart, title: "Heart rate variability", measured: true)
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Show the dates for my HRV", cards: [pulse], previousID: nil),
+                       .noMeasurement(title))
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Show the dates for my HRV", cards: [pulse, hrv], previousID: nil),
+                       .card(hrv.id, .evidence))
+        let education = card("education.sleep", topic: .sleep, title: "Sleep education")
+        XCTAssertEqual(LocalHealthChat.knownAnswer(to: "Show the evidence for sleep",
+                                                   cards: [education], previousID: nil), .noComparison(.sleep))
     }
 
     func testMedicalAndUrgentQuestionsNeverRouteToHealthCards() {
@@ -30,6 +43,10 @@ final class LocalHealthChatTests: XCTestCase {
         XCTAssertEqual(LocalHealthChat.knownAnswer(to: "I have chest pain and my pulse is high",
             cards: cards, previousID: nil), .urgent)
         XCTAssertEqual(LocalHealthChat.knownAnswer(to: "أشعر بألم في الصدر", cards: cards, previousID: nil), .urgent)
+        for question in ["I'm struggling to breathe", "I'm having trouble breathing", "I feel suicidal",
+                         "أجد صعوبة في التنفس", "أفكر في الانتحار"] {
+            XCTAssertEqual(LocalHealthChat.knownAnswer(to: question, cards: cards, previousID: "pulse"), .urgent)
+        }
         XCTAssertEqual(LocalHealthChat.modelAnswer(.init(topic: .heart, section: .meaning),
             question: "Diagnose my heart condition", cards: cards), .care)
     }

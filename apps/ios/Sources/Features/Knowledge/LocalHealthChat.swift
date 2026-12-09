@@ -13,6 +13,7 @@ enum LocalHealthChat {
     enum Answer: Equatable, Sendable {
         case card(String, Section)
         case noComparison(KnowledgeTopic)
+        case noMeasurement(LocalizedString)
         case needsTopic
         case care
         case urgent
@@ -38,16 +39,19 @@ enum LocalHealthChat {
         if let safety = safetyAnswer(query) { return safety }
 
         let section = requestedSection(query)
+        if let named = namedAnswer(query, section: section, cards: cards) { return named }
         let topics = KnowledgeTopic.allCases.filter { includesAny(query, keywords[$0] ?? []) }
         if !topics.isEmpty {
             return pick(cards: cards, topics: topics, query: query, section: section)
                 .map { .card($0.id, section) } ?? .noComparison(topics[0])
         }
-        if section != .overview, let previousID, cards.contains(where: { $0.id == previousID }) {
-            return .card(previousID, section)
+        if section != .overview, let previousID, let previous = cards.first(where: { $0.id == previousID }) {
+            return section == .evidence && previous.evidence == nil
+                ? .noComparison(previous.topic) : .card(previousID, section)
         }
         if includesAny(query, overviewPhrases) {
-            guard let first = cards.first(where: { $0.evidence != nil }) ?? cards.first else { return .needsTopic }
+            let first = cards.first { $0.evidence != nil } ?? (section == .evidence ? nil : cards.first)
+            guard let first else { return .needsTopic }
             return .card(first.id, section)
         }
         return nil
@@ -56,6 +60,7 @@ enum LocalHealthChat {
     static func modelAnswer(_ route: ModelRoute?, question: String, cards: [KnowledgeCard]) -> Answer {
         let query = normalized(question)
         if let safety = safetyAnswer(query) { return safety }
+        if let named = namedAnswer(query, section: requestedSection(query), cards: cards) { return named }
         guard let route,
               let card = pick(cards: cards, topics: [route.topic], query: query, section: route.section) else {
             return .needsTopic
@@ -86,7 +91,9 @@ enum LocalHealthChat {
                              query: String, section: Section) -> KnowledgeCard? {
         let words: [Substring] = query.split(separator: " ")
         let queryTokens = Set(words.filter { $0.count >= 3 })
-        let candidates = cards.enumerated().filter { topics.contains($0.element.topic) }
+        let candidates = cards.enumerated().filter {
+            topics.contains($0.element.topic) && (section != .evidence || $0.element.evidence != nil)
+        }
         func score(_ card: KnowledgeCard) -> Int {
             let title = normalized(card.title.en + " " + card.title.ar)
             let titleTokens = Set(title.split(separator: " "))
@@ -100,6 +107,43 @@ enum LocalHealthChat {
             return left == right ? lhs.offset > rhs.offset : left < right
         }?.element
     }
+
+    private struct Measurement {
+        let title: LocalizedString
+        let aliases: [String]
+        let cardIDs: Set<String>
+    }
+
+    private static func namedAnswer(_ query: String, section: Section, cards: [KnowledgeCard]) -> Answer? {
+        guard let measurement = measurements.first(where: { includesAny(query, $0.aliases) }) else { return nil }
+        guard let card = cards.first(where: { measurement.cardIDs.contains($0.id) && $0.evidence != nil }) else {
+            return .noMeasurement(measurement.title)
+        }
+        return .card(card.id, section)
+    }
+
+    // Prefer a direct answer when the question names a measurement. An available card about
+    // another signal in the same broad topic cannot stand in for an absent measurement.
+    private static let measurements: [Measurement] = [
+        .init(title: .init(en: "heart rate variability", ar: "تباين نبض القلب"),
+              aliases: ["hrv", "heart rate variability", "تباين نبض القلب"], cardIDs: ["general.hrv-during-sleep"]),
+        .init(title: .init(en: "blood pressure", ar: "ضغط الدم"),
+              aliases: ["blood pressure", "ضغط الدم"], cardIDs: []),
+        .init(title: .init(en: "blood oxygen", ar: "أكسجين الدم"),
+              aliases: ["blood oxygen", "oxygen saturation", "spo2", "أكسجين الدم"], cardIDs: []),
+        .init(title: .init(en: "blood glucose", ar: "سكر الدم"),
+              aliases: ["blood glucose", "blood sugar", "سكر الدم", "سكر دمي"], cardIDs: []),
+        .init(title: .init(en: "sleep duration", ar: "مدة النوم"),
+              aliases: ["sleep duration", "hours slept", "how long did i sleep", "مدة النوم", "كم ساعة نمت"],
+              cardIDs: ["general.sleep-duration", "general.weekend-sleep-duration", "general.steps-and-following-sleep",
+                        "general.workout-time-and-sleep", "B001"]),
+        .init(title: .init(en: "breathing rate", ar: "معدل التنفس"),
+              aliases: ["breathing rate", "respiratory rate", "معدل التنفس", "وتيرة التنفس"],
+              cardIDs: ["general.breathing-during-sleep", "general.sleep-duration-and-breathing"]),
+        .init(title: .init(en: "walking and running distance", ar: "مسافة المشي والركض"),
+              aliases: ["walking distance", "running distance", "مسافة المشي", "مسافة الركض"],
+              cardIDs: ["general.walk-run-distance"])
+    ]
 
     private static func requestedSection(_ query: String) -> Section {
         if includesAny(query, ["evidence", "show the data", "how many", "sample size", "source", "dates",
@@ -148,9 +192,13 @@ enum LocalHealthChat {
 
     private static let emergencyPhrases = [
         "chest pain", "chest pressure", "can't breathe", "cannot breathe", "severe shortness of breath",
+        "struggling to breathe", "trouble breathing", "difficulty breathing", "hard time breathing",
         "passed out", "unconscious", "overdosed", "took an overdose", "kill myself", "end my life",
+        "suicidal", "thinking about suicide", "hurt myself", "harm myself", "don't want to live",
         "ألم في الصدر", "بألم في الصدر", "ألم الصدر", "ضغط في الصدر", "لا أستطيع التنفس", "ضيق تنفس شديد",
-        "فقد الوعي", "فقدت الوعي", "جرعة زائدة", "أقتل نفسي", "أنهي حياتي"
+        "صعوبة في التنفس", "أجد صعوبة في التنفس", "أعاني من ضيق في التنفس", "لا أستطيع أن أتنفس",
+        "فقد الوعي", "فقدت الوعي", "جرعة زائدة", "أقتل نفسي", "أنهي حياتي", "أفكر في الانتحار",
+        "أفكر بالانتحار", "أريد أن أموت", "أؤذي نفسي"
     ]
 
     private static let carePhrases = [

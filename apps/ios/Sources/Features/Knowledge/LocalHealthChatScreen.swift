@@ -33,12 +33,13 @@ struct LocalHealthChatScreen: View {
         let hiddenMetrics: [String]
         let visibleCards: [String]
         let language: AppLanguage
+        let generation: Int
     }
 
     private var privacyKey: PrivacyKey {
         PrivacyKey(sample: SeedController.isDemoDataActive, sensitive: env.profile.sensitiveModulesEnabled,
                    cycle: env.profile.cycleModuleEnabled, hiddenMetrics: env.profile.hiddenMetricIds.sorted(),
-                   visibleCards: cards.map(\.id).sorted(), language: env.language)
+                   visibleCards: cards.map(\.id).sorted(), language: env.language, generation: env.dataGeneration)
     }
     private var sampleData: Bool { SeedController.isDemoDataActive }
     private var topics: [KnowledgeTopic] { LocalHealthChat.topics(in: cards) }
@@ -229,6 +230,9 @@ struct LocalHealthChatScreen: View {
                 case .noComparison(let topic):
                     Text(env.s(LocalHealthChatCopy.noComparison.filling(["topic": env.s(topic.title)])))
                         .font(BadanFont.body)
+                case .noMeasurement(let measurement):
+                    Text(env.s(LocalHealthChatCopy.noMeasurement.filling(["measurement": env.s(measurement)])))
+                        .font(BadanFont.body)
                 case .needsTopic:
                     Text(env.s(LocalHealthChatCopy.needsTopic)).font(BadanFont.body)
                 case .care:
@@ -387,6 +391,8 @@ enum LocalHealthChatCopy {
                                              ar: "يمكنك مناقشة البطاقات المتاحة في «استكشف» هنا.")
     static let noComparison = LocalizedString(en: "You currently have no available card for {topic}. Ask about another topic in your deck.",
                                                ar: "لا تتوفر حاليًا بطاقة عن {topic}. اسأل عن موضوع آخر في بطاقاتك.")
+    static let noMeasurement = LocalizedString(en: "There’s no recorded comparison for {measurement} in your current cards.",
+                                                ar: "لا توجد مقارنة مسجّلة لـ{measurement} في بطاقاتك الحالية.")
     static let needsTopic = LocalizedString(en: "Try naming a topic from your cards, such as sleep or pulse. I can explain a finding and show the readings it uses.",
                                              ar: "جرّب ذكر موضوع من بطاقاتك، مثل النوم أو النبض. يمكنني شرح الملاحظة وعرض القراءات التي تستند إليها.")
     static let cardUnavailable = LocalizedString(en: "This card is no longer available in your current deck.",

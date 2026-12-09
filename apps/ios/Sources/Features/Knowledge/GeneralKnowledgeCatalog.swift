@@ -116,25 +116,25 @@ extension GeneralKnowledgeCards {
 
     static let stepsSleepRule = ExposureRule(
         id: "general.steps-and-following-sleep", rank: 12,
-        title: .init(en: "Your steps and the night’s sleep", ar: "خطواتك ونوم الليلة التالية"),
-        labels: (.init(en: "After fewer steps", ar: "بعد خطوات أقل"),
-                 .init(en: "After more steps", ar: "بعد خطوات أكثر")),
+        title: .init(en: "Prior-day steps and sleep length", ar: "خطوات اليوم السابق ومدة النوم"),
+        labels: (.init(en: "Fewer previous-day steps", ar: "خطوات أقل في اليوم السابق"),
+                 .init(en: "More previous-day steps", ar: "خطوات أكثر في اليوم السابق")),
         difference: 1_500, topic: .sleep, dependentTopics: [.movement], unit: minutes, outcomeDifference: 25,
         context: .init(en: "Nearby nights with the same weekday end were paired when the previous calendar day’s step totals differed by at least 1,500. Daily totals can vary with device wear.",
                        ar: "قورنت ليالٍ متقاربة انتهت في اليوم نفسه من الأسبوع، عندما اختلف إجمالي خطوات اليوم السابق بـ١٥٠٠ خطوة على الأقل. قد يختلف الإجمالي بحسب ارتداء الجهاز."),
-        increase: .init(en: "Recorded sleep was typically {n} minutes longer after days with fewer steps in the paired comparison.",
-                        ar: "كان النوم المسجّل عادة أطول بـ{n} دقيقة بعد أيام الخطوات الأقل في المقارنة."),
-        decrease: .init(en: "Recorded sleep was typically {n} minutes shorter after days with fewer steps in the paired comparison.",
-                        ar: "كان النوم المسجّل عادة أقصر بـ{n} دقيقة بعد أيام الخطوات الأقل في المقارنة."))
+        increase: .init(en: "Recorded sleep was typically {n} minutes longer in the group with fewer previous-day steps.",
+                        ar: "كان النوم المسجّل عادة أطول بـ{n} دقيقة في المجموعة ذات الخطوات الأقل في اليوم السابق."),
+        decrease: .init(en: "Recorded sleep was typically {n} minutes shorter in the group with fewer previous-day steps.",
+                        ar: "كان النوم المسجّل عادة أقصر بـ{n} دقيقة في المجموعة ذات الخطوات الأقل في اليوم السابق."))
 
     static let sleepStepsRule = ExposureRule(
         id: "general.sleep-and-waking-day-steps", rank: 15,
         title: .init(en: "Your steps on shorter-sleep days", ar: "خطواتك في أيام النوم الأقصر"),
-        labels: (.init(en: "After shorter sleep", ar: "بعد نوم أقصر"),
-                 .init(en: "After longer sleep", ar: "بعد نوم أطول")),
+        labels: (.init(en: "Waking day of a shorter sleep", ar: "يوم الاستيقاظ من نوم أقصر"),
+                 .init(en: "Waking day of a longer sleep", ar: "يوم الاستيقاظ من نوم أطول")),
         difference: 30, topic: .movement, dependentTopics: [.sleep], unit: stepCount, outcomeDifference: 950,
-        context: .init(en: "Badan matched nearby days on the same weekday after nights that differed by at least 30 minutes of sleep. The outcome is the recorded step total for the waking day.",
-                       ar: "قارن بدن أيامًا متقاربة من اليوم نفسه في الأسبوع، بعد ليالٍ اختلفت مدة نومها بـ٣٠ دقيقة على الأقل. النتيجة هي إجمالي الخطوات المسجّل في يوم الاستيقاظ."),
+        context: .init(en: "Badan matched nearby dates on the same weekday when sleep ending that day differed by at least 30 minutes. Steps are the entire calendar day's recorded total.",
+                       ar: "قارن بدن تواريخ متقاربة من اليوم نفسه في الأسبوع عندما اختلفت مدة النوم المنتهي في ذلك اليوم بـ٣٠ دقيقة على الأقل. تشمل الخطوات إجمالي اليوم التقويمي المسجّل."),
         increase: .init(en: "On days with shorter recorded sleep, you logged {n} more steps in the paired comparison.",
                         ar: "سجّلت {n} خطوة إضافية في الأيام ذات النوم المسجّل الأقصر في المقارنة."),
         decrease: .init(en: "On days with shorter recorded sleep, you logged {n} fewer steps in the paired comparison.",

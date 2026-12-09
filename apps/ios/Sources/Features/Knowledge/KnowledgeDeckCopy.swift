@@ -20,8 +20,8 @@ enum KnowledgeDeckCopy {
     static let unsave = LocalizedString(en: "Remove from Saved", ar: "إزالة من المحفوظة")
     static let showMore = LocalizedString(en: "Show more", ar: "عرض المزيد")
     static let batchComplete = LocalizedString(en: "You’ve finished this set", ar: "انتهت هذه المجموعة")
-    static let batchHelp = LocalizedString(en: "Take a break or keep exploring when you’re ready.",
-                                           ar: "خذ استراحة أو واصل الاستكشاف متى شئت.")
+    static let batchHelp = LocalizedString(en: "Open another set of up to five cards.",
+                                           ar: "افتح مجموعة أخرى تصل إلى خمس بطاقات.")
     static let more = LocalizedString(en: "See my history", ar: "اطّلع على سجلي")
     static let bodyMeaning = LocalizedString(en: "What this may mean for you", ar: "ما قد يعنيه هذا لك")
     static let relatedReading = LocalizedString(en: "Another reading on these dates", ar: "قراءة أخرى في هذه التواريخ")

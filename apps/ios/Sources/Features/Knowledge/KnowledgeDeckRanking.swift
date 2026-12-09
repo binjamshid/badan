@@ -5,6 +5,10 @@ import Foundation
 enum KnowledgeDeckRanking {
     static let pageSize = 5
 
+    static func nextLimit(revealed: Int, reviewedToday: Int) -> Int {
+        max(revealed, reviewedToday) + pageSize
+    }
+
     static func ordered(
         _ cards: [KnowledgeCard],
         preferences: KnowledgeDeckPreferences?,

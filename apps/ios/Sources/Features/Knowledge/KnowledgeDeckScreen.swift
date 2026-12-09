@@ -195,7 +195,18 @@ struct KnowledgeDeckScreen: View {
                 }
             }
             .tint(BadanColor.primary)
+            .id(sheetIdentity(sheet))
         }
+    }
+
+    private func sheetIdentity(_ sheet: PresentedSheet) -> String {
+        guard case .chat = sheet else { return sheet.id }
+        // Restart the navigation stack as well as the transcript when its source records
+        // or privacy scope change. This also dismisses an open evidence snapshot.
+        let privacy = env.profile.hiddenMetricIds.sorted().joined(separator: "|")
+        let topics = (preferences?.hiddenTopics ?? []).map(\.rawValue).sorted().joined(separator: "|")
+        let enabled = enabledTopics.map(\.rawValue).sorted().joined(separator: "|")
+        return "\(sheet.id)-\(env.dataGeneration)-\(sample)-\(env.profile.sensitiveModulesEnabled)-\(env.profile.cycleModuleEnabled)-\(privacy)-\(topics)-\(enabled)"
     }
 
     @ViewBuilder private var exploreContent: some View {
@@ -222,7 +233,9 @@ struct KnowledgeDeckScreen: View {
             EmptyStateView(icon: "rectangle.on.rectangle", title: env.s(KnowledgeDeckCopy.batchComplete),
                            message: env.s(KnowledgeDeckCopy.batchHelp))
             actionButton(KnowledgeDeckCopy.showMore, icon: "plus", id: "showMore", prominent: true) {
-                withAnimation(motion) { revealed += KnowledgeDeckRanking.pageSize }
+                withAnimation(motion) {
+                    revealed = KnowledgeDeckRanking.nextLimit(revealed: revealed, reviewedToday: reviewedToday.count)
+                }
             }
             if lastReview != nil { undoButton }
         } else {

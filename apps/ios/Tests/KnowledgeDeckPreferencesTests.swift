@@ -88,6 +88,11 @@ final class KnowledgeDeckPreferencesTests: XCTestCase {
         XCTAssertEqual(firstSet.filter { $0.topic == .heart }.count, 2)
     }
 
+    func testShowMoreRevealsAFullSetAfterReopeningOnTheSameDay() {
+        XCTAssertEqual(KnowledgeDeckRanking.nextLimit(revealed: 5, reviewedToday: 15), 20)
+        XCTAssertEqual(KnowledgeDeckRanking.nextLimit(revealed: 5, reviewedToday: 5), 10)
+    }
+
     private func card(_ id: String, _ topic: KnowledgeTopic, rank: Int = 1) -> KnowledgeCard {
         let text = LocalizedString(en: id, ar: id)
         return KnowledgeCard(id: id, topic: topic, rank: rank, title: text, summary: text)
