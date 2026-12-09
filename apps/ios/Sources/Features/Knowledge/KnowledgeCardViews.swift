@@ -1,0 +1,296 @@
+import Charts
+import SwiftUI
+
+struct KnowledgeDeckCardView: View {
+    @Environment(AppEnvironment.self) private var env
+    let card: KnowledgeCard
+    let sample: Bool
+    let showHistory: () -> Void
+
+    var body: some View {
+        BadanCard(padding: BadanSpace.space6) {
+            VStack(alignment: .leading, spacing: BadanSpace.space5) {
+                header
+                VStack(alignment: .leading, spacing: BadanSpace.space3) {
+                    Text(env.s(card.title))
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(BadanColor.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(env.s(card.summary))
+                        .font(.body)
+                        .foregroundStyle(BadanColor.textPrimary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                if let evidence = card.evidence {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: BadanSpace.space2) {
+                            values(evidence)
+                        }
+                        VStack(alignment: .leading, spacing: BadanSpace.space2) {
+                            values(evidence)
+                        }
+                    }
+
+                    Button(action: showHistory) {
+                        Label(env.s(KnowledgeDeckCopy.more), systemImage: "chart.xyaxis.line")
+                            .font(BadanFont.link)
+                            .frame(minHeight: BadanSpace.touchMin)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(BadanColor.primary)
+                    .accessibilityIdentifier("knowledgeDeck.history")
+                } else if let sourceURL = card.sourceURL {
+                    Link(destination: sourceURL) {
+                        Label(env.s(KnowledgeDeckCopy.readSource), systemImage: "arrow.up.right.square")
+                            .font(BadanFont.link)
+                            .frame(minHeight: BadanSpace.touchMin)
+                    }
+                    .foregroundStyle(BadanColor.primary)
+                }
+            }
+        }
+        .accessibilityIdentifier("knowledgeDeck.card." + card.id)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: BadanSpace.space3) {
+            Image(systemName: card.topic.deckIcon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(BadanColor.primary)
+                .frame(width: 44, height: 44)
+                .background(BadanColor.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: BadanRadius.control))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: BadanSpace.space1) {
+                Text(env.s(card.topic.title))
+                    .font(BadanFont.chip)
+                    .foregroundStyle(BadanColor.primary)
+                let origin = card.evidence == nil ? KnowledgeDeckCopy.about
+                    : (sample ? KnowledgeDeckCopy.sample : KnowledgeDeckCopy.history)
+                Text(env.s(origin))
+                    .font(BadanFont.caption)
+                    .foregroundStyle(BadanColor.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func values(_ evidence: KnowledgeEvidence) -> some View {
+        valueTile(evidence.current, evidence: evidence, systemImage: "circle.fill")
+        valueTile(evidence.comparison, evidence: evidence, systemImage: "diamond")
+    }
+
+    private func valueTile(_ group: KnowledgeGroup, evidence: KnowledgeEvidence, systemImage: String) -> some View {
+        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language)
+        return VStack(alignment: .leading, spacing: BadanSpace.space1) {
+            Label(env.s(group.label), systemImage: systemImage)
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(format.value(group.median, unit: evidence.unit))
+                .font(BadanFont.sectionTitle.monospacedDigit())
+                .foregroundStyle(BadanColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(format.dates(group))
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(BadanSpace.space3)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(BadanColor.surfaceElevated, in: RoundedRectangle(cornerRadius: BadanRadius.control))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct KnowledgeCardHistoryScreen: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    let card: KnowledgeCard
+    let sample: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: BadanSpace.space5) {
+                Text(env.s(card.title))
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(env.s(card.summary))
+                    .font(.body)
+                if sample {
+                    Label(env.s(KnowledgeDeckCopy.sample), systemImage: "testtube.2")
+                        .font(BadanFont.caption)
+                        .foregroundStyle(BadanColor.textSecondary)
+                }
+                if let evidence = card.evidence {
+                    timeline(evidence)
+                    method(evidence)
+                }
+                if let url = card.sourceURL {
+                    Link(env.s(KnowledgeDeckCopy.readSource), destination: url)
+                        .font(BadanFont.link)
+                        .frame(minHeight: BadanSpace.touchMin)
+                }
+            }
+            .foregroundStyle(BadanColor.textPrimary)
+            .padding(BadanSpace.space4)
+            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(BadanColor.background)
+        .navigationTitle(env.s(KnowledgeDeckCopy.evidence))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(env.s(KnowledgeDeckCopy.done)) { dismiss() }
+                    .accessibilityIdentifier("knowledgeDeck.closeHistory")
+            }
+        }
+    }
+
+    private func timeline(_ evidence: KnowledgeEvidence) -> some View {
+        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language)
+        let unit = env.s(evidence.unit)
+        let values = (evidence.current.points + evidence.comparison.points).map(\.value)
+        let minimum = values.min() ?? 0
+        let maximum = values.max() ?? 0
+        let margin = max(0.5, (maximum - minimum) * 0.12)
+
+        return BadanCard {
+            VStack(alignment: .leading, spacing: BadanSpace.space4) {
+                Text(env.s(KnowledgeDeckCopy.observations))
+                    .font(BadanFont.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Chart {
+                    ForEach(evidence.current.points, id: \.date) { point in
+                        PointMark(x: .value(env.s(KnowledgeDeckCopy.dates), point.date), y: .value(unit, point.value))
+                            .symbol(.circle)
+                            .foregroundStyle(BadanColor.primary)
+                    }
+                    ForEach(evidence.comparison.points, id: \.date) { point in
+                        PointMark(x: .value(env.s(KnowledgeDeckCopy.dates), point.date), y: .value(unit, point.value))
+                            .symbol(.diamond)
+                            .foregroundStyle(BadanColor.textSecondary)
+                    }
+                }
+                .chartYScale(domain: (minimum - margin)...(maximum + margin))
+                .chartYAxis {
+                    AxisMarks { tick in
+                        AxisGridLine()
+                        AxisTick()
+                        AxisValueLabel {
+                            if let value = tick.as(Double.self) {
+                                Text(env.format.number(value, fraction: 1))
+                            }
+                        }
+                    }
+                }
+                .frame(height: 150)
+                .environment(\.layoutDirection, .leftToRight)
+                // Each point is available below as a labeled date and value, including in VoiceOver.
+                .accessibilityHidden(true)
+
+                group(evidence.current, evidence: evidence, format: format, systemImage: "circle.fill",
+                      tint: BadanColor.primary)
+                Divider()
+                group(evidence.comparison, evidence: evidence, format: format, systemImage: "diamond.fill",
+                      tint: BadanColor.textSecondary)
+            }
+        }
+    }
+
+    private func group(_ group: KnowledgeGroup, evidence: KnowledgeEvidence, format: KnowledgeEvidenceFormat,
+                       systemImage: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space2) {
+            Label(env.s(group.label), systemImage: systemImage)
+                .font(BadanFont.body.weight(.medium))
+                .foregroundStyle(tint)
+                .accessibilityAddTraits(.isHeader)
+            Text(format.dates(group))
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+            Text(env.s(KnowledgeDeckCopy.observationCount.filling(["count": env.format.integer(group.points.count)])))
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+            labeledValue(KnowledgeDeckCopy.median, format.value(group.median, unit: evidence.unit))
+            if let first = group.points.map(\.value).min(), let last = group.points.map(\.value).max() {
+                labeledValue(KnowledgeDeckCopy.spread, format.range(first, last, unit: evidence.unit))
+            }
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: BadanSpace.space2) {
+                    ForEach(group.points, id: \.date) { point in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(format.date(point.date))
+                            Spacer(minLength: BadanSpace.space2)
+                            Text(format.value(point.value, unit: evidence.unit))
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+                .padding(.vertical, BadanSpace.space2)
+            } label: {
+                Text(env.s(KnowledgeDeckCopy.dates)).font(BadanFont.link)
+            }
+        }
+    }
+
+    private func method(_ evidence: KnowledgeEvidence) -> some View {
+        BadanCard {
+            VStack(alignment: .leading, spacing: BadanSpace.space3) {
+                Text(env.s(KnowledgeDeckCopy.howCompared))
+                    .font(BadanFont.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(env.s(evidence.context)).font(BadanFont.body)
+                labeledValue(KnowledgeDeckCopy.source, env.s(evidence.source))
+                Text(env.s(evidence.confidence.title))
+                    .font(BadanFont.body.weight(.semibold))
+                Text(env.s(evidence.confidence == .strong ? KnowledgeDeckCopy.consistency : KnowledgeDeckCopy.moderate))
+                Text(env.s(KnowledgeDeckCopy.association))
+            }
+            .font(BadanFont.body)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func labeledValue(_ label: LocalizedString, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: BadanSpace.space1) {
+            Text(env.s(label))
+                .font(BadanFont.caption)
+                .foregroundStyle(BadanColor.textSecondary)
+            Text(value)
+                .font(BadanFont.body)
+                .foregroundStyle(BadanColor.textPrimary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct KnowledgeEvidenceFormat {
+    let format: ValueFormatter
+    let language: AppLanguage
+
+    func value(_ value: Double?, unit: LocalizedString) -> String {
+        guard let value else { return "—" }
+        let numeral = format.number(value, fraction: 1)
+        let unitLabel = unit.resolved(language)
+        return unitLabel.isEmpty ? numeral : numeral + " " + unitLabel
+    }
+
+    func range(_ first: Double, _ last: Double, unit: LocalizedString) -> String {
+        if first == last { return value(first, unit: unit) }
+        return format.number(first, fraction: 1) + " – " + value(last, unit: unit)
+    }
+
+    func dates(_ group: KnowledgeGroup) -> String {
+        let dates = group.points.map(\.date)
+        guard let first = dates.min(), let last = dates.max() else { return "—" }
+        if first == last { return date(first) }
+        return date(first) + " – " + date(last)
+    }
+
+    func date(_ date: Date) -> String {
+        date.formatted(.dateTime.year().month(.abbreviated).day().locale(language.locale))
+    }
+}

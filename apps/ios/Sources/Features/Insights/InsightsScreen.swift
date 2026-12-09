@@ -25,6 +25,17 @@ struct InsightsScreen: View {
             // case just below — this makes the whole-screen empty case use the same one.
             if case .empty = vm.state {
                 emptyScreen
+            } else if case .error(let message) = vm.state {
+                ScrollView {
+                    VStack(spacing: BadanSpace.space4) {
+                        KnowledgeDeckEntryCard()
+                        EmptyStateView(icon: "exclamationmark.triangle", title: message, message: "",
+                                       actionTitle: env.s(LoadErrorCopy.retry)) {
+                            Task { await vm.load(env) }
+                        }
+                    }
+                    .padding(BadanSpace.space4)
+                }
             } else {
                 StatefulContainer(
                     vm.state,
@@ -44,6 +55,7 @@ struct InsightsScreen: View {
     private var emptyScreen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BadanSpace.space5) {
+                KnowledgeDeckEntryCard()
                 InsightsEmptyFeed()
                 // EPIC-29: reachable even with an empty feed — the correlations surface has its own
                 // honest empty state ("tag a few days"), which is more useful here than nothing.
@@ -62,6 +74,7 @@ struct InsightsScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: BadanSpace.space5) {
+                    KnowledgeDeckEntryCard()
                     if !data.weekly.isEmpty {
                         InsightsWeeklyCard(changes: data.weekly)
                     }

@@ -1578,6 +1578,17 @@ enum Schema {
             "CREATE INDEX idx_interval_metric_span ON interval_records(metric_id, start_at, end_at);",
             "CREATE UNIQUE INDEX idx_interval_identity ON interval_records(metric_id, external_id, source_id) WHERE external_id IS NOT NULL;",
             "CREATE INDEX idx_interval_metric_span_live ON interval_records(metric_id, start_at, end_at) WHERE deleted_at IS NULL AND suppressed_by IS NULL;",
+        ]),
+        // Device-local card options and bookmarks. Store in the sensitive database so the user
+        // can erase them through the existing purge. A sample deck and a personal deck have
+        // separate rows. Neither row contains a finding or a measurement.
+        Migration(version: 10, statements: [
+            """
+            CREATE TABLE knowledge_deck_preferences (
+              scope TEXT PRIMARY KEY,
+              preferences BLOB NOT NULL
+            );
+            """,
         ])]
     }
 }
