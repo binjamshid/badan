@@ -8,6 +8,7 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         let app = launch()
         openDeck(in: app)
         let firstCardID = currentCard(in: app).identifier
+        recordScreenshot("Badan sample card", in: app)
 
         currentCard(in: app).swipeLeft()
         let undo = button("undo", in: app)
@@ -30,6 +31,7 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Evidence"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Sample records"].exists)
         XCTAssertTrue(app.staticTexts["Observations"].exists)
+        recordScreenshot("Badan sample evidence", in: app)
         let close = button("closeHistory", in: app)
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
@@ -88,6 +90,7 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Evidence"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Recorded 90–360 min later"].exists)
         XCTAssertTrue(app.staticTexts["Recorded near schedule"].exists)
+        recordScreenshot("Badan tailored evidence", in: app)
         button("closeHistory", in: app).tap()
 
         button("topics", in: app).tap()
@@ -124,6 +127,14 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
         reveal(undo, in: app)
         undo.tap()
+    }
+
+    @MainActor
+    private func recordScreenshot(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor
