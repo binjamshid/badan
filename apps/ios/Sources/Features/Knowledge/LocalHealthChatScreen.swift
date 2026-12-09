@@ -243,6 +243,7 @@ struct LocalHealthChatScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("localHealthChat.reply")
     }
 

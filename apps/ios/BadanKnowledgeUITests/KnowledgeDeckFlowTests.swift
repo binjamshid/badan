@@ -3,6 +3,25 @@ import XCTest
 /// Run with the BadanKnowledgeUITests scheme on a disposable, fresh iPhone simulator.
 final class KnowledgeDeckFlowTests: XCTestCase {
     @MainActor
+    func testAskBadanOpensEvidence() {
+        continueAfterFailure = false
+        let app = launch()
+        openDeck(in: app)
+        button("askBadan", in: app).tap()
+        let sleepPrompt = app.buttons["localHealthChat.prompt.sleep"]
+        XCTAssertTrue(sleepPrompt.waitForExistence(timeout: 5))
+        reveal(sleepPrompt, in: app)
+        sleepPrompt.tap()
+        let evidence = app.buttons["localHealthChat.evidence"].firstMatch
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        reveal(evidence, in: app)
+        evidence.tap()
+        XCTAssertTrue(app.navigationBars["Evidence"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["knowledgeDeck.evidenceTitle"].firstMatch.exists)
+        recordScreenshot("Badan chat evidence", in: app)
+    }
+
+    @MainActor
     func testInsightsLandingDetailedViewAndRelatedEvidence() {
         continueAfterFailure = false
         let app = launch()
@@ -220,10 +239,6 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         sleepPrompt.tap()
         XCTAssertTrue(app.descendants(matching: .any)["localHealthChat.reply"].firstMatch.waitForExistence(timeout: 8))
         recordScreenshot("Badan local health chat", in: app)
-        let evidence = app.buttons["localHealthChat.evidence"]
-        reveal(evidence, in: app)
-        evidence.tap()
-        XCTAssertTrue(app.navigationBars["Evidence"].waitForExistence(timeout: 5))
     }
 
     @MainActor
