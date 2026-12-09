@@ -66,15 +66,15 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         button("topics", in: app).tap()
         XCTAssertTrue(app.navigationBars["Topics"].waitForExistence(timeout: 5))
 
-        let movement = app.switches["knowledgeDeck.topic.movement"]
+        let movement = app.buttons["knowledgeDeck.topic.movement"]
         XCTAssertTrue(movement.waitForExistence(timeout: 5))
-        let oldValue = movement.value as? String ?? "1"
-        let newValue = oldValue == "1" ? "0" : "1"
-        setSwitch(movement, to: newValue, in: app)
-        let medications = app.switches["knowledgeDeck.topic.medication"]
+        let oldValue = movement.value as? String ?? "Selected"
+        let newValue = oldValue == "Selected" ? "Not selected" : "Selected"
+        setSelection(movement, to: newValue, in: app)
+        let medications = app.buttons["knowledgeDeck.topic.medication"]
         XCTAssertTrue(medications.exists)
-        XCTAssertEqual(medications.value as? String, "0", "Personal topics opt in individually.")
-        setSwitch(medications, to: "1", in: app)
+        XCTAssertEqual(medications.value as? String, "Not selected", "Personal topics opt in individually.")
+        setSelection(medications, to: "Selected", in: app)
         app.navigationBars["Topics"].buttons["Done"].tap()
 
         let doseCard = app.staticTexts["Your sleep after a later dose log"]
@@ -102,7 +102,7 @@ final class KnowledgeDeckFlowTests: XCTestCase {
 
         button("topics", in: app).tap()
         XCTAssertTrue(medications.waitForExistence(timeout: 5))
-        setSwitch(medications, to: "0", in: app)
+        setSelection(medications, to: "Not selected", in: app)
 
         app.terminate()
         app.launch()
@@ -110,7 +110,7 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         button("topics", in: app).tap()
         XCTAssertTrue(movement.waitForExistence(timeout: 5))
         XCTAssertEqual(movement.value as? String, newValue)
-        setSwitch(movement, to: oldValue, in: app)
+        setSelection(movement, to: oldValue, in: app)
     }
 
     @MainActor
@@ -188,13 +188,11 @@ final class KnowledgeDeckFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func setSwitch(_ toggle: XCUIElement, to value: String, in app: XCUIApplication) {
-        reveal(toggle, in: app)
-        // The app reports the entire SwiftUI row as a switch. Tap the physical control
-        // at the English row's trailing edge instead of synthesizing a tap on its label.
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    private func setSelection(_ row: XCUIElement, to value: String, in app: XCUIApplication) {
+        reveal(row, in: app)
+        row.tap()
         let updated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", value), object: toggle
+            predicate: NSPredicate(format: "value == %@", value), object: row
         )
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed)
     }

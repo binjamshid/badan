@@ -417,7 +417,10 @@ struct KnowledgeDeckScreen: View {
                     !hidden.contains(topic) && (!topic.isTailored || enabledTopics.contains(topic))
                 }
                 ForEach(available) { topic in
-                    interestButton(topic)
+                    let selected = preferences?.interests.contains(topic) ?? false
+                    selectionButton(topic, selected: selected, id: "interest." + topic.id) {
+                        setInterest(topic, interested: !selected)
+                    }
                 }
                 if preferences?.reviews.isEmpty == false {
                     Button(env.s(KnowledgeDeckCopy.resetLearning)) {
@@ -435,11 +438,9 @@ struct KnowledgeDeckScreen: View {
         }
     }
 
-    private func interestButton(_ topic: KnowledgeTopic) -> some View {
-        let selected = preferences?.interests.contains(topic) ?? false
-        return Button {
-            setInterest(topic, interested: !selected)
-        } label: {
+    private func selectionButton(_ topic: KnowledgeTopic, selected: Bool, id: String,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack {
                 Text(env.s(topic.title))
                     .foregroundStyle(BadanColor.textPrimary)
@@ -454,16 +455,13 @@ struct KnowledgeDeckScreen: View {
         .buttonStyle(.plain)
         .disabled(preferences == nil)
         .accessibilityValue(env.s(selected ? KnowledgeDeckCopy.interestSelected : KnowledgeDeckCopy.interestAvailable))
-        .accessibilityIdentifier("knowledgeDeck.interest." + topic.id)
+        .accessibilityIdentifier("knowledgeDeck." + id)
     }
 
     private func topicToggle(_ topic: KnowledgeTopic, enabled: Bool) -> some View {
-        Toggle(isOn: Binding(get: { enabled }, set: { setTopic(topic, enabled: $0) })) {
-            Label(env.s(topic.title), systemImage: topic.deckIcon)
+        selectionButton(topic, selected: enabled, id: "topic." + topic.id) {
+            setTopic(topic, enabled: !enabled)
         }
-        .disabled(preferences == nil)
-        .tint(BadanColor.primary)
-        .accessibilityIdentifier("knowledgeDeck.topic." + topic.id)
     }
 
     private var preferenceNotice: some View {
