@@ -157,17 +157,25 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         XCTAssertTrue(showMore.waitForExistence(timeout: 5), "Reopening should respect the day's starter budget.")
 
         button("topics", in: app).tap()
-        let interest = app.switches["knowledgeDeck.interest.sleep"]
+        let interests = app.descendants(matching: .any)["knowledgeDeck.interests"].firstMatch
+        XCTAssertTrue(interests.waitForExistence(timeout: 5))
+        interests.tap()
+        let interest = app.buttons["knowledgeDeck.interest.sleep"]
+        XCTAssertTrue(interest.waitForExistence(timeout: 5))
         reveal(interest, in: app)
-        XCTAssertEqual(interest.value as? String, "0")
-        setSwitch(interest, to: "1", in: app)
+        XCTAssertEqual(interest.value as? String, "Not selected")
+        interest.tap()
+        XCTAssertEqual(interest.value as? String, "Selected")
         recordScreenshot("Badan manual interests", in: app)
         app.navigationBars["Topics"].buttons["Done"].tap()
 
         button("topics", in: app).tap()
+        XCTAssertTrue(interests.waitForExistence(timeout: 5))
+        interests.tap()
         reveal(interest, in: app)
-        XCTAssertEqual(interest.value as? String, "1")
-        setSwitch(interest, to: "0", in: app)
+        XCTAssertEqual(interest.value as? String, "Selected")
+        interest.tap()
+        XCTAssertEqual(interest.value as? String, "Not selected")
         app.navigationBars["Topics"].buttons["Done"].tap()
 
         button("askBadan", in: app).tap()

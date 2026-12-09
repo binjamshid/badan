@@ -9,6 +9,8 @@ enum KnowledgeDeckCopy {
     static let topics = LocalizedString(en: "Topics", ar: "المواضيع")
     static let topicsAndInterests = LocalizedString(en: "Topics and interests", ar: "المواضيع والاهتمامات")
     static let interests = LocalizedString(en: "I’m interested in", ar: "أنا مهتم بـ")
+    static let interestSelected = LocalizedString(en: "Selected", ar: "محدّد")
+    static let interestAvailable = LocalizedString(en: "Not selected", ar: "غير محدّد")
     static let interestsHelp = LocalizedString(en: "Choose what to see more often. Saves and skips also shape future days on this device.",
                                               ar: "اختر ما تودّ رؤيته أكثر. يساعد الحفظ والتخطّي أيضًا في ترتيب بطاقات الأيام القادمة على هذا الجهاز.")
     static let resetLearning = LocalizedString(en: "Reset learned preferences", ar: "مسح التفضيلات المستفادة")

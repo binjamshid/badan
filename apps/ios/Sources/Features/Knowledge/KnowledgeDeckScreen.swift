@@ -372,6 +372,7 @@ struct KnowledgeDeckScreen: View {
 
     private var topicSettings: some View {
         Form {
+            interestSettings
             Section {
                 ForEach(KnowledgeTopic.allCases.filter { !$0.isTailored }) { topic in
                     topicToggle(topic, enabled: !(preferences?.hiddenTopics.contains(topic) ?? false))
@@ -395,28 +396,6 @@ struct KnowledgeDeckScreen: View {
             } footer: {
                 Text(env.s(KnowledgeDeckCopy.tailoredHelp))
             }
-            Section {
-                ForEach(KnowledgeTopic.allCases.filter { !$0.isTailored || enabledTopics.contains($0) }) { topic in
-                    Toggle(isOn: Binding(get: { preferences?.interests.contains(topic) ?? false },
-                                         set: { setInterest(topic, interested: $0) })) {
-                        Label(env.s(topic.title), systemImage: topic.deckIcon)
-                    }
-                    .disabled(preferences == nil)
-                    .tint(BadanColor.primary)
-                    .accessibilityIdentifier("knowledgeDeck.interest." + topic.id)
-                }
-                if preferences?.reviews.isEmpty == false {
-                    Button(env.s(KnowledgeDeckCopy.resetLearning)) {
-                        guard var next = preferences else { return }
-                        next.resetLearning()
-                        if update(next) { lastReview = nil }
-                    }
-                }
-            } header: {
-                Text(env.s(KnowledgeDeckCopy.interests))
-            } footer: {
-                Text(env.s(KnowledgeDeckCopy.interestsHelp))
-            }
             if preferencesError || preferences == nil {
                 Section { preferenceNotice }
             }
@@ -428,6 +407,54 @@ struct KnowledgeDeckScreen: View {
                 Button(env.s(KnowledgeDeckCopy.done)) { presentedSheet = nil }
             }
         }
+    }
+
+    private var interestSettings: some View {
+        Section {
+            DisclosureGroup {
+                let hidden = preferences?.hiddenTopics ?? []
+                let available = KnowledgeTopic.allCases.filter { topic in
+                    !hidden.contains(topic) && (!topic.isTailored || enabledTopics.contains(topic))
+                }
+                ForEach(available) { topic in
+                    interestButton(topic)
+                }
+                if preferences?.reviews.isEmpty == false {
+                    Button(env.s(KnowledgeDeckCopy.resetLearning)) {
+                        guard var next = preferences else { return }
+                        next.resetLearning()
+                        if update(next) { lastReview = nil }
+                    }
+                }
+            } label: {
+                Label(env.s(KnowledgeDeckCopy.interests), systemImage: "star")
+            }
+            .accessibilityIdentifier("knowledgeDeck.interests")
+        } footer: {
+            Text(env.s(KnowledgeDeckCopy.interestsHelp))
+        }
+    }
+
+    private func interestButton(_ topic: KnowledgeTopic) -> some View {
+        let selected = preferences?.interests.contains(topic) ?? false
+        return Button {
+            setInterest(topic, interested: !selected)
+        } label: {
+            HStack {
+                Text(env.s(topic.title))
+                    .foregroundStyle(BadanColor.textPrimary)
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(BadanColor.primary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: BadanSpace.touchMin)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(preferences == nil)
+        .accessibilityValue(env.s(selected ? KnowledgeDeckCopy.interestSelected : KnowledgeDeckCopy.interestAvailable))
+        .accessibilityIdentifier("knowledgeDeck.interest." + topic.id)
     }
 
     private func topicToggle(_ topic: KnowledgeTopic, enabled: Bool) -> some View {
