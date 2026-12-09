@@ -10,23 +10,27 @@ enum TailoredKnowledgeCards {
         guard env.profile.sensitiveModulesEnabled, topics.contains(where: \.isTailored) else { return [] }
         let now = env.now()
         let recent = now.addingTimeInterval(-84 * 86_400)
+        let hidden = Set(env.profile.hiddenMetricIds)
+        let showMedicationSleep = topics.contains(.medication) && !hidden.contains(MetricID.timeAsleep)
+        let showCoughSleep = topics.contains(.symptoms) && !hidden.contains(MetricID.sleepAwake)
         let sources = try env.catalog.sources().filter { $0.status == .active }
         let sourceNames = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.displayName) })
 
         var result: [KnowledgeCard] = []
         if topics.contains(.medication) || topics.contains(.symptoms) {
-            let nights = completeNights(
+            let nights = showMedicationSleep || showCoughSleep ? completeNights(
                 try env.measurements.sessions(kind: .sleepPrimary, from: recent, to: now),
                 sources: Set(sourceNames.keys), now: now, sampleMode: sampleMode
-            )
+            ) : []
             if topics.contains(.medication) {
                 let regimens = try env.logging.regimens().filter {
                     $0.id.hasPrefix("demo-") == sampleMode && oneDailySlot($0.schedule)
                 }
                 let events = try env.logging.adherence(from: recent, to: now)
-                result += medicationCards(regimens: regimens, events: events, nights: nights, names: sourceNames, now: now)
+                result += medicationCards(regimens: regimens, events: events,
+                                          nights: showMedicationSleep ? nights : [], names: sourceNames, now: now)
             }
-            if topics.contains(.symptoms), !nights.isEmpty {
+            if showCoughSleep, !nights.isEmpty {
                 let diary = try env.logging.symptoms(from: recent, to: now).filter {
                     $0.symptomId == "cough" && $0.id.hasPrefix("demo-") == sampleMode
                 }
@@ -34,7 +38,7 @@ enum TailoredKnowledgeCards {
             }
         }
         let cycleEnabled = topics.contains(.cycle) && env.profile.cycleModuleEnabled
-        if topics.contains(.illness) || cycleEnabled {
+        if !hidden.contains(MetricID.restingHeartRate), topics.contains(.illness) || cycleEnabled {
             let months = now.addingTimeInterval(-365 * 86_400)
             let readings = try env.measurements.intervalRecords(
                 metricId: MetricID.restingHeartRate, from: cycleEnabled ? months : recent, to: now
@@ -181,7 +185,7 @@ enum TailoredKnowledgeCards {
                 context: .init(
                     en: "Compared matched weekdays for one scheduled medication using the same sleep source and time zone. The logged time is when you marked the dose as taken.",
                     ar: "تمت مقارنة أيام الأسبوع المتماثلة لدواء مجدول واحد باستخدام مصدر النوم والمنطقة الزمنية نفسيهما. وقت التسجيل هو وقت تأكيد تناول الجرعة."
-                )
+                ), timeZoneID: paired.source.timeZone
            ), let change = delta(evidence, minimum: 25) {
             cards.append(KnowledgeCard(
                 id: "B001", topic: .medication, rank: 1,
@@ -216,7 +220,7 @@ enum TailoredKnowledgeCards {
             context: .init(
                 en: "Each point is the time between the scheduled slot and marking it as taken for one medication. Days without a confirmation are absent.",
                 ar: "تمثّل كل نقطة الوقت بين الموعد وتأكيد تناول جرعة دواء واحد. لا تظهر الأيام التي لم تُؤكّد فيها الجرعة."
-            )
+            ), timeZoneID: localDoses.first?.event.tzId
         ), let change = delta(evidence, minimum: 20) {
             cards.append(KnowledgeCard(
                 id: "B007", topic: .medication, rank: 7,
@@ -288,7 +292,7 @@ enum TailoredKnowledgeCards {
                 context: .init(
                     en: "Compared staged nights of similar sleep length from one source. Both groups contain a cough rating entered for a time during the sleep session.",
                     ar: "تمت مقارنة ليالٍ ذات مدة نوم متقاربة ومراحل نوم مسجّلة من مصدر واحد. تتضمن المجموعتان تقييمًا لشدة السعال أثناء جلسة النوم."
-                )
+                ), timeZoneID: paired.source.timeZone
               ), let change = delta(evidence, minimum: 15) else { return nil }
         return KnowledgeCard(
             id: "B004", topic: .symptoms, rank: 4,
@@ -339,7 +343,7 @@ enum TailoredKnowledgeCards {
                 context: .init(
                     en: "Uses full days within your most recent completed illness entry and matched weekdays from the four weeks before it. Days overlapping other logged circumstances are excluded.",
                     ar: "يستند إلى الأيام الكاملة من أحدث فترة توعّك مكتملة سجّلتها، ويقارنها بأيام الأسبوع المماثلة خلال الأسابيع الأربعة السابقة. استُبعدت الأيام المتداخلة مع ظروف أخرى سجّلتها."
-                )
+                ), timeZoneID: paired.source.timeZone
               ), let change = delta(evidence, minimum: 4) else { return nil }
         return KnowledgeCard(
             id: "B015", topic: .illness, rank: 15,
@@ -378,7 +382,8 @@ enum TailoredKnowledgeCards {
                     ar: "تلخّص كل نقطة ثلاث قراءات يومية لنبض الراحة في جزء محدّد من الدورة. تتطلب كل فترة القراءات الثلاث من المصدر نفسه."
                 ),
                 minimumPerGroup: 3,
-                strongPerGroup: 6
+                strongPerGroup: 6,
+                timeZoneID: match.source.timeZone
               ), let change = delta(evidence, minimum: 3) else { return nil }
         let similarCount = zip(match.before, match.after).filter { pair in
             let difference = pair.0.value - pair.1.value
@@ -502,7 +507,8 @@ enum TailoredKnowledgeCards {
         // Exact temporal coincidence cannot establish a cause. Even repeated results for
         // these retrospective cohorts can reflect unrecorded context or selection effects.
         KnowledgeEvidence(current: evidence.current, comparison: evidence.comparison, confidence: .moderate,
-                          unit: evidence.unit, source: evidence.source, context: evidence.context)
+                          unit: evidence.unit, source: evidence.source, context: evidence.context,
+                          timeZoneID: evidence.timeZoneID)
     }
 
     private static func minutesDifference(_ difference: Double, more: LocalizedString, less: LocalizedString) -> LocalizedString {

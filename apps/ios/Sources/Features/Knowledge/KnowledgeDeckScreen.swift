@@ -73,6 +73,8 @@ struct KnowledgeDeckScreen: View {
         let generation: Int
         let sensitive: Bool
         let sample: Bool
+        let hiddenMetrics: [String]
+        let cycleEnabled: Bool
     }
 
     private var sample: Bool { SeedController.isDemoDataActive }
@@ -94,10 +96,7 @@ struct KnowledgeDeckScreen: View {
         return filteredCards.filter { !savedIDs.contains($0.id) }
     }
     private var nextCards: [KnowledgeCard] { reviewableCards.filter { !reviewed.contains($0.id) } }
-    private var savedCards: [KnowledgeCard] {
-        let visibleByID = Dictionary(filteredCards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return (preferences?.savedCardIDs ?? []).compactMap { visibleByID[$0] }
-    }
+    private var savedIDs: [String] { preferences?.savedCardIDs ?? [] }
     private var motion: Animation? { BadanMotion.easeInOut(BadanMotion.standard, reduceMotion: reduceMotion) }
 
     var body: some View {
@@ -145,7 +144,8 @@ struct KnowledgeDeckScreen: View {
             }
         }
         .task(id: LoadKey(generation: env.dataGeneration, sensitive: env.profile.sensitiveModulesEnabled,
-                          sample: sample)) {
+                          sample: sample, hiddenMetrics: env.profile.hiddenMetricIds.sorted(),
+                          cycleEnabled: env.profile.cycleModuleEnabled)) {
             load()
         }
         .sheet(item: $presentedSheet) { sheet in
@@ -284,19 +284,32 @@ struct KnowledgeDeckScreen: View {
     }
 
     @ViewBuilder private var savedContent: some View {
-        if savedCards.isEmpty {
+        if savedIDs.isEmpty {
             EmptyStateView(icon: "bookmark", title: env.s(KnowledgeDeckCopy.noSavedTitle),
                            message: env.s(KnowledgeDeckCopy.noSavedMessage))
         } else {
             LazyVStack(spacing: BadanSpace.space4) {
-                ForEach(savedCards) { card in
+                ForEach(savedIDs, id: \.self) { id in
                     VStack(alignment: .trailing, spacing: BadanSpace.space2) {
-                        KnowledgeDeckCardView(card: card, sample: sample) {
-                            presentedSheet = .history(card.id)
+                        if let card = filteredCards.first(where: { $0.id == id }) {
+                            KnowledgeDeckCardView(card: card, sample: sample) {
+                                presentedSheet = .history(card.id)
+                            }
+                        } else {
+                            BadanCard {
+                                VStack(alignment: .leading, spacing: BadanSpace.space2) {
+                                    Text(env.s(KnowledgeDeckCopy.savedUnavailable))
+                                        .font(BadanFont.sectionTitle)
+                                    Text(env.s(KnowledgeDeckCopy.savedUnavailableHelp))
+                                        .font(BadanFont.caption)
+                                        .foregroundStyle(BadanColor.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                         Button {
                             var next = preferences
-                            next?.unsave(card.id)
+                            next?.unsave(id)
                             if let next, update(next) { lastReview = nil }
                         } label: {
                             Label(env.s(KnowledgeDeckCopy.unsave), systemImage: "bookmark.slash")

@@ -27,7 +27,7 @@ enum KnowledgeFeed {
     private static var education: [KnowledgeCard] {
         let overnight = URL(string: "https://support.apple.com/120142")
         let sleep = URL(string: "https://support.apple.com/guide/watch/track-your-sleep-crpxel1lvun9/watchos")
-        let movement = URL(string: "https://support.apple.com/guide/iphone/intro-to-health-data-iphbb8259c61/ios")
+        let movement = URL(string: "https://support.apple.com/en-euro/guide/iphone/iphbb8259c61/ios")
         return [
             KnowledgeCard(id: "education.sleep-duration", topic: .sleep, rank: 1,
                           title: .init(en: "Why a night got shorter", ar: "لماذا قصرت مدة نومك؟"),

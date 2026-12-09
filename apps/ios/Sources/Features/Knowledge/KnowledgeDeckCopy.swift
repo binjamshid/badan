@@ -28,8 +28,11 @@ enum KnowledgeDeckCopy {
     static let emptyMessage = LocalizedString(en: "Choose which topics appear in your deck.",
                                              ar: "اختر المواضيع التي تريد ظهورها في البطاقات.")
     static let noSavedTitle = LocalizedString(en: "No saved cards to show", ar: "لا بطاقات محفوظة لعرضها")
-    static let noSavedMessage = LocalizedString(en: "Save a card from Explore to find it here while its topic and data are available.",
-                                               ar: "احفظ بطاقة من «استكشف» لتجدها هنا ما دام موضوعها وبياناتها متاحين.")
+    static let noSavedMessage = LocalizedString(en: "Save a card from Explore to return to it here.",
+                                               ar: "احفظ بطاقة من «استكشف» لتعود إليها هنا.")
+    static let savedUnavailable = LocalizedString(en: "Saved card is unavailable", ar: "البطاقة المحفوظة غير متاحة")
+    static let savedUnavailableHelp = LocalizedString(en: "Its topic or comparison may become available again when your settings or records change.",
+                                                       ar: "قد يعود موضوعها أو مقارنتها عند تغيّر إعداداتك أو سجلاتك.")
     static let generalTitle = LocalizedString(en: "General topics", ar: "مواضيع عامة")
     static let generalHelp = LocalizedString(en: "Choose which measurements appear in Explore and Saved.",
                                             ar: "اختر القياسات التي تظهر في «استكشف» و«المحفوظة».")

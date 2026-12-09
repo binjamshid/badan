@@ -50,6 +50,7 @@ struct KnowledgeDeckCardView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("knowledgeDeck.card." + card.id)
     }
 
@@ -81,7 +82,7 @@ struct KnowledgeDeckCardView: View {
     }
 
     private func valueTile(_ group: KnowledgeGroup, evidence: KnowledgeEvidence, systemImage: String) -> some View {
-        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language)
+        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language, timeZoneID: evidence.timeZoneID)
         return VStack(alignment: .leading, spacing: BadanSpace.space1) {
             Label(env.s(group.label), systemImage: systemImage)
                 .font(BadanFont.caption)
@@ -149,7 +150,7 @@ struct KnowledgeCardHistoryScreen: View {
     }
 
     private func timeline(_ evidence: KnowledgeEvidence) -> some View {
-        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language)
+        let format = KnowledgeEvidenceFormat(format: env.format, language: env.language, timeZoneID: evidence.timeZoneID)
         let unit = env.s(evidence.unit)
         let values = (evidence.current.points + evidence.comparison.points).map(\.value)
         let minimum = values.min() ?? 0
@@ -174,6 +175,16 @@ struct KnowledgeCardHistoryScreen: View {
                     }
                 }
                 .chartYScale(domain: (minimum - margin)...(maximum + margin))
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 3)) { tick in
+                        AxisTick()
+                        AxisValueLabel {
+                            if let date = tick.as(Date.self) {
+                                Text(format.date(date, includingYear: false))
+                            }
+                        }
+                    }
+                }
                 .chartYAxis {
                     AxisMarks { tick in
                         AxisGridLine()
@@ -270,6 +281,7 @@ struct KnowledgeCardHistoryScreen: View {
 private struct KnowledgeEvidenceFormat {
     let format: ValueFormatter
     let language: AppLanguage
+    let timeZoneID: String?
 
     func value(_ value: Double?, unit: LocalizedString) -> String {
         guard let value else { return "—" }
@@ -290,7 +302,10 @@ private struct KnowledgeEvidenceFormat {
         return date(first) + " – " + date(last)
     }
 
-    func date(_ date: Date) -> String {
-        date.formatted(.dateTime.year().month(.abbreviated).day().locale(language.locale))
+    func date(_ date: Date, includingYear: Bool = true) -> String {
+        var style = Date.FormatStyle().month(.abbreviated).day().locale(language.locale)
+        if includingYear { style = style.year() }
+        style.timeZone = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
+        return date.formatted(style)
     }
 }
