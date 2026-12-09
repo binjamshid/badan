@@ -12,8 +12,7 @@ struct InsightsScreen: View {
     @State private var vm = InsightsViewModel()
     /// UX-07: when set (Home's insight-card "Why?" link passes the insight that was actually
     /// tapped), the feed lands on / visually distinguishes that specific insight instead of
-    /// just opening at the top of the generic feed. `nil` — every other entry point (the tab
-    /// bar itself) — keeps today's behavior unchanged.
+    /// just opening at the top of the detailed feed.
     var focusInsightId: String? = nil
 
     var body: some View {
@@ -28,7 +27,6 @@ struct InsightsScreen: View {
             } else if case .error(let message) = vm.state {
                 ScrollView {
                     VStack(spacing: BadanSpace.space4) {
-                        KnowledgeDeckEntryCard()
                         EmptyStateView(icon: "exclamationmark.triangle", title: message, message: "",
                                        actionTitle: env.s(LoadErrorCopy.retry)) {
                             Task { await vm.load(env) }
@@ -47,7 +45,7 @@ struct InsightsScreen: View {
             }
         }
         .background(BadanColor.background)
-        .navigationTitle(env.s(Loc.tabInsights))
+        .navigationTitle(env.s(KnowledgeDeckCopy.detailedInsights))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: InsightsLoadKey(profile: env.profile, generation: env.dataGeneration)) { await vm.load(env) }
     }
@@ -55,7 +53,6 @@ struct InsightsScreen: View {
     private var emptyScreen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BadanSpace.space5) {
-                KnowledgeDeckEntryCard()
                 InsightsEmptyFeed()
                 // EPIC-29: reachable even with an empty feed — the correlations surface has its own
                 // honest empty state ("tag a few days"), which is more useful here than nothing.
@@ -74,7 +71,6 @@ struct InsightsScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: BadanSpace.space5) {
-                    KnowledgeDeckEntryCard()
                     if !data.weekly.isEmpty {
                         InsightsWeeklyCard(changes: data.weekly)
                     }

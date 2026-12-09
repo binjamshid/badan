@@ -1,39 +1,6 @@
 import SwiftUI
 
-struct KnowledgeDeckEntryCard: View {
-    @Environment(AppEnvironment.self) private var env
-
-    var body: some View {
-        NavigationLink { KnowledgeDeckScreen() } label: {
-            BadanCard {
-                HStack(spacing: BadanSpace.space3) {
-                    Image(systemName: "rectangle.on.rectangle")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(BadanColor.primary)
-                        .frame(width: 28, height: 28)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: BadanSpace.space1) {
-                        Text(env.s(KnowledgeDeckCopy.title))
-                            .font(BadanFont.bodyCompact.weight(.medium))
-                            .foregroundStyle(BadanColor.textPrimary)
-                        Text(env.s(KnowledgeDeckCopy.openDescription))
-                            .font(BadanFont.caption)
-                            .foregroundStyle(BadanColor.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward")
-                        .font(BadanFont.caption)
-                        .foregroundStyle(BadanColor.textSecondary)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: BadanSpace.touchMin)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("knowledgeDeck.entry")
-    }
-}
+private enum InsightsDestination: Hashable { case detailed }
 
 struct KnowledgeDeckScreen: View {
     @Environment(AppEnvironment.self) private var env
@@ -151,7 +118,18 @@ struct KnowledgeDeckScreen: View {
         .background(BadanColor.background)
         .navigationTitle(env.s(KnowledgeDeckCopy.title))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: InsightsDestination.self) { _ in
+            InsightsScreen()
+        }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink(value: InsightsDestination.detailed) {
+                    Text(env.s(KnowledgeDeckCopy.detailedView))
+                        .font(BadanFont.link)
+                }
+                .tint(BadanColor.primary)
+                .accessibilityIdentifier("knowledgeDeck.detailedView")
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     presentedSheet = .chat
@@ -180,28 +158,43 @@ struct KnowledgeDeckScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
         .sheet(item: $presentedSheet) { sheet in
             NavigationStack {
-                switch sheet {
-                case .topics:
-                    topicSettings
-                case .history(let id):
-                    if let card = filteredCards.first(where: { $0.id == id }) {
-                        KnowledgeCardHistoryScreen(card: card, sample: sample)
-                    } else {
-                        EmptyStateView(icon: "tray", title: env.s(KnowledgeDeckCopy.emptyTitle),
-                                       message: env.s(KnowledgeDeckCopy.emptyMessage),
-                                       actionTitle: env.s(KnowledgeDeckCopy.done)) { presentedSheet = nil }
+                sheetContent(sheet)
+                    .navigationDestination(for: KnowledgeEvidenceRoute.self) { route in
+                        history(for: route.cardID, isRoot: false)
                     }
-                case .chat:
-                    LocalHealthChatScreen(cards: filteredCards)
-                }
             }
             .tint(BadanColor.primary)
             .id(sheetIdentity(sheet))
         }
     }
 
+    @ViewBuilder private func sheetContent(_ sheet: PresentedSheet) -> some View {
+        switch sheet {
+        case .topics:
+            topicSettings
+        case .history(let id):
+            history(for: id, isRoot: true)
+        case .chat:
+            LocalHealthChatScreen(cards: filteredCards)
+        }
+    }
+
+    @ViewBuilder private func history(for id: String, isRoot: Bool) -> some View {
+        if let card = filteredCards.first(where: { $0.id == id }) {
+            KnowledgeCardHistoryScreen(card: card, sample: sample,
+                                       connections: KnowledgeConnections.related(to: card, in: filteredCards),
+                                       showDone: isRoot)
+        } else {
+            EmptyStateView(icon: "tray", title: env.s(KnowledgeDeckCopy.emptyTitle),
+                           message: env.s(KnowledgeDeckCopy.emptyMessage),
+                           actionTitle: env.s(KnowledgeDeckCopy.done)) {
+                presentedSheet = nil
+            }
+        }
+    }
+
     private func sheetIdentity(_ sheet: PresentedSheet) -> String {
-        guard case .chat = sheet else { return sheet.id }
+        if case .topics = sheet { return sheet.id }
         // Restart the navigation stack as well as the transcript when its source records
         // or privacy scope change. This also dismisses an open evidence snapshot.
         let privacy = env.profile.hiddenMetricIds.sorted().joined(separator: "|")

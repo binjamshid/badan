@@ -4,11 +4,14 @@ struct KnowledgeBodyContext: Sendable {
     let meaning: LocalizedString
     let hypothesis: LocalizedString?
     let followUp: LocalizedString
-    let companion: KnowledgeCompanion?
+    let companions: [KnowledgeCompanion]
     let sourceURL: URL?
+
+    var companion: KnowledgeCompanion? { companions.first }
 }
 
 struct KnowledgeCompanion: Sendable {
+    let signalName: LocalizedString
     let observation: LocalizedString
     let evidence: KnowledgeEvidence
 }
@@ -83,7 +86,7 @@ enum KnowledgeBodyInterpretation {
                   let recent = principal.current.median, let earlier = principal.comparison.median,
                   let rule = rule(for: original.id, increased: recent > earlier) else { return original }
             var card = original
-            var companion: KnowledgeCompanion?
+            var companions: [KnowledgeCompanion] = []
             var hypothesis: LocalizedString?
             let sameZone = principal.timeZoneID.map { id in
                 guard let originalZone = TimeZone(identifier: id),
@@ -94,16 +97,17 @@ enum KnowledgeBodyInterpretation {
                 for signal in rule.signals where !hiddenTopics.contains(signal.topic) {
                     guard let comparison = compare(principal: principal, signal: signal,
                                                    series: series[signal] ?? [], timeZoneID: timeZoneID) else { continue }
-                    companion = comparison
-                    if primaryChangeHolds(principal, on: comparison.evidence, fullChange: recent - earlier) {
+                    if companions.isEmpty,
+                       primaryChangeHolds(principal, on: comparison.evidence, fullChange: recent - earlier) {
                         hypothesis = patternMeaning(cardID: card.id, increased: recent > earlier,
                                                     signal: signal, evidence: comparison.evidence)
                     }
-                    break
+                    companions.append(comparison)
+                    if companions.count == 2 { break }
                 }
             }
             card.bodyContext = KnowledgeBodyContext(meaning: rule.meaning, hypothesis: hypothesis, followUp: rule.followUp,
-                                                    companion: companion, sourceURL: rule.sourceURL)
+                                                    companions: companions, sourceURL: rule.sourceURL)
             return card
         }
     }
@@ -150,7 +154,7 @@ enum KnowledgeBodyInterpretation {
             english = "In the same comparison, \(signal.name.en) was \(enNumber) \(signal.unit.en) \(direction.en) on dates with both readings."
             arabic = "في المقارنة نفسها، كانت القيمة المعتادة لـ\(signal.name.ar) \(direction.ar) بـ\(arNumber) \(signal.unit.ar) في التواريخ التي تتوفر فيها القراءتان."
         }
-        return .init(observation: .init(en: english, ar: arabic), evidence: evidence)
+        return .init(signalName: signal.name, observation: .init(en: english, ar: arabic), evidence: evidence)
     }
 
     private static func covers(_ count: Int, of dates: Int) -> Bool {

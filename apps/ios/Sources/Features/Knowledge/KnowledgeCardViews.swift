@@ -96,6 +96,8 @@ struct KnowledgeCardHistoryScreen: View {
     @Environment(\.dismiss) private var dismiss
     let card: KnowledgeCard
     let sample: Bool
+    let connections: [KnowledgeConnection]
+    let showDone: Bool
 
     var body: some View {
         ScrollView {
@@ -103,6 +105,7 @@ struct KnowledgeCardHistoryScreen: View {
                 Text(env.s(card.title))
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("knowledgeDeck.evidenceTitle")
                 Text(env.s(card.summary))
                     .font(.body)
                 if sample {
@@ -113,6 +116,9 @@ struct KnowledgeCardHistoryScreen: View {
                 if let evidence = card.evidence {
                     if let context = card.bodyContext {
                         bodyContext(context)
+                    }
+                    if !connections.isEmpty {
+                        relatedFindings
                     }
                     timeline(evidence)
                     method(evidence)
@@ -132,9 +138,48 @@ struct KnowledgeCardHistoryScreen: View {
         .navigationTitle(env.s(KnowledgeDeckCopy.evidence))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(env.s(KnowledgeDeckCopy.done)) { dismiss() }
-                    .accessibilityIdentifier("knowledgeDeck.closeHistory")
+            if showDone {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(env.s(KnowledgeDeckCopy.done)) { dismiss() }
+                        .accessibilityIdentifier("knowledgeDeck.closeHistory")
+                }
+            }
+        }
+    }
+
+    private var relatedFindings: some View {
+        BadanCard {
+            VStack(alignment: .leading, spacing: BadanSpace.space3) {
+                Text(env.s(KnowledgeDeckCopy.relatedFindings))
+                    .font(BadanFont.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(connections) { connection in
+                    NavigationLink(value: KnowledgeEvidenceRoute(cardID: connection.id)) {
+                        HStack(spacing: BadanSpace.space3) {
+                            Image(systemName: connection.card.topic.deckIcon)
+                                .foregroundStyle(BadanColor.primary)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: BadanSpace.space1) {
+                                Text(env.s(connection.card.title))
+                                    .font(BadanFont.link)
+                                Text(env.s(KnowledgeDeckCopy.sharedDates.filling([
+                                    "count": env.format.integer(connection.sharedDates)
+                                ])))
+                                .font(BadanFont.caption)
+                                .foregroundStyle(BadanColor.textSecondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.forward")
+                                .font(BadanFont.caption)
+                                .foregroundStyle(BadanColor.textSecondary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: BadanSpace.touchMin)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("knowledgeDeck.connection." + connection.id)
+                }
             }
         }
     }
@@ -146,7 +191,7 @@ struct KnowledgeCardHistoryScreen: View {
                     .font(BadanFont.sectionTitle)
                     .accessibilityAddTraits(.isHeader)
                 Text(env.s(context.meaning)).font(BadanFont.body)
-                if let companion = context.companion {
+                ForEach(Array(context.companions.enumerated()), id: \.element.signalName) { index, companion in
                     let evidence = companion.evidence
                     let format = KnowledgeEvidenceFormat(format: env.format, language: env.language,
                                                          timeZoneID: evidence.timeZoneID)
@@ -164,11 +209,11 @@ struct KnowledgeCardHistoryScreen: View {
                         .padding(.top, BadanSpace.space2)
                     } label: {
                         VStack(alignment: .leading, spacing: BadanSpace.space1) {
-                            Text(env.s(KnowledgeDeckCopy.relatedReading)).font(BadanFont.link)
+                            Text(env.s(companion.signalName).capitalized(with: env.language.locale)).font(BadanFont.link)
                             Text(env.s(companion.observation)).font(BadanFont.bodyCompact)
                         }
                     }
-                    .accessibilityIdentifier("knowledgeDeck.relatedReading")
+                    .accessibilityIdentifier(index == 0 ? "knowledgeDeck.relatedReading" : "knowledgeDeck.relatedReading.\(index)")
                 }
                 if let hypothesis = context.hypothesis {
                     Text(env.s(hypothesis)).font(BadanFont.body)

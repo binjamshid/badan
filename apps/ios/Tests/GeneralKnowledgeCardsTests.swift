@@ -75,14 +75,18 @@ final class GeneralKnowledgeCardsTests: XCTestCase {
     }
 
     func testFatigueContextRepresentsAgreementAndDisagreementInTheUsersRatings() throws {
+        let pulse = (1...35).map { ago in
+            reading(metric: MetricID.restingHeartRate, daysAgo: ago, value: ago <= 7 ? 65 : 60)
+        }
         for currentRating in [3.0, 7.0] {
             let fatigue = (1...35).map { ago in
                 KnowledgePoint(date: day(ago), value: ago <= 7 ? currentRating : 5)
             }
             let cards = GeneralKnowledgeCards.build(history: history, nights: sleepNights(),
-                intervals: [:], sourceNames: [:], fatigue: fatigue)
+                intervals: [MetricID.restingHeartRate: pulse], sourceNames: [:], fatigue: fatigue)
             let body = try XCTUnwrap(cards.first { $0.id == "general.sleep-duration" }?.bodyContext)
             XCTAssertEqual(body.companion?.evidence.current.median, currentRating)
+            XCTAssertEqual(body.companions.map { $0.signalName.en }, ["daytime fatigue rating", "resting pulse"])
             XCTAssertTrue(body.hypothesis?.en.contains(currentRating == 7 ? "expected direction" : "other way") == true)
         }
     }

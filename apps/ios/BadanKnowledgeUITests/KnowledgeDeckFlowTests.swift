@@ -3,6 +3,41 @@ import XCTest
 /// Run with the BadanKnowledgeUITests scheme on a disposable, fresh iPhone simulator.
 final class KnowledgeDeckFlowTests: XCTestCase {
     @MainActor
+    func testInsightsLandingDetailedViewAndRelatedEvidence() {
+        continueAfterFailure = false
+        let app = launch()
+        openDeck(in: app)
+        let detailedView = button("detailedView", in: app)
+        XCTAssertTrue(detailedView.waitForExistence(timeout: 5))
+        recordScreenshot("Badan Insights landing", in: app)
+        detailedView.tap()
+        XCTAssertTrue(app.navigationBars["Detailed insights"].waitForExistence(timeout: 5))
+
+        app.tabBars.firstMatch.buttons["Today"].tap()
+        openDeck(in: app)
+        let history = button("history", in: app)
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        reveal(history, in: app)
+        history.tap()
+        let evidenceTitle = app.staticTexts["knowledgeDeck.evidenceTitle"].firstMatch
+        XCTAssertTrue(evidenceTitle.waitForExistence(timeout: 5))
+        let original = evidenceTitle.label
+        let related = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "knowledgeDeck.connection.")
+        ).firstMatch
+        XCTAssertTrue(related.waitForExistence(timeout: 5))
+        reveal(related, in: app)
+        recordScreenshot("Badan related findings", in: app)
+        related.tap()
+
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", original), object: evidenceTitle)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+        app.navigationBars["Evidence"].buttons.firstMatch.tap()
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", original), object: evidenceTitle)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed)
+    }
+
+    @MainActor
     func testSampleEvidenceSwipesAndSavedCardAfterRelaunch() {
         continueAfterFailure = false
         let app = launch()
@@ -185,6 +220,10 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         sleepPrompt.tap()
         XCTAssertTrue(app.descendants(matching: .any)["localHealthChat.reply"].firstMatch.waitForExistence(timeout: 8))
         recordScreenshot("Badan local health chat", in: app)
+        let evidence = app.buttons["localHealthChat.evidence"]
+        reveal(evidence, in: app)
+        evidence.tap()
+        XCTAssertTrue(app.navigationBars["Evidence"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -223,9 +262,6 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         let tab = byID.exists ? byID : tabBar.buttons[language == "ar" ? "ملاحظات" : "Insights"]
         XCTAssertTrue(tab.waitForExistence(timeout: 5))
         tab.tap()
-        let entry = button("entry", in: app)
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
         let title = language == "ar" ? "هل تعلم؟" : "Did you know?"
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
     }

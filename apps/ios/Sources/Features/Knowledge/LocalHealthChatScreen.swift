@@ -266,16 +266,14 @@ struct LocalHealthChatScreen: View {
         } else if let context = card.bodyContext {
             Text(env.s(context.hypothesis ?? context.meaning)).font(BadanFont.bodyCompact)
             if section == .meaning {
-                if let companion = context.companion {
+                ForEach(context.companions, id: \.signalName) { companion in
                     Text(env.s(companion.observation)).font(BadanFont.bodyCompact)
                 }
                 Text(env.s(context.followUp)).font(BadanFont.bodyCompact)
             }
         }
         if card.evidence != nil {
-            NavigationLink {
-                KnowledgeCardHistoryScreen(card: card, sample: sampleData)
-            } label: {
+            NavigationLink(value: KnowledgeEvidenceRoute(cardID: card.id)) {
                 Label(env.s(KnowledgeDeckCopy.more), systemImage: "chart.xyaxis.line")
                     .font(BadanFont.link)
                     .frame(minHeight: BadanSpace.touchMin, alignment: .leading)

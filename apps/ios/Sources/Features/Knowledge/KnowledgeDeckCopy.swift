@@ -2,8 +2,11 @@ import Foundation
 
 enum KnowledgeDeckCopy {
     static let title = LocalizedString(en: "Did you know?", ar: "هل تعلم؟")
-    static let openDescription = LocalizedString(en: "Swipe through findings and facts about your health data.",
-                                                 ar: "مرّر بين الملاحظات والمعلومات حول بياناتك الصحية.")
+    static let detailedView = LocalizedString(en: "Detailed view", ar: "عرض تفصيلي")
+    static let detailedInsights = LocalizedString(en: "Detailed insights", ar: "ملاحظات تفصيلية")
+    static let relatedFindings = LocalizedString(en: "Related findings", ar: "ملاحظات مرتبطة")
+    static let sharedDates = LocalizedString(en: "{count} shared dates across both groups",
+                                             ar: "{count} تاريخًا مشتركًا عبر المجموعتين")
     static let explore = LocalizedString(en: "Explore", ar: "استكشف")
     static let saved = LocalizedString(en: "Saved", ar: "المحفوظة")
     static let topics = LocalizedString(en: "Topics", ar: "المواضيع")
@@ -26,7 +29,6 @@ enum KnowledgeDeckCopy {
                                            ar: "افتح مجموعة أخرى تصل إلى خمس بطاقات.")
     static let more = LocalizedString(en: "See my history", ar: "اطّلع على سجلي")
     static let bodyMeaning = LocalizedString(en: "What this may mean for you", ar: "ما قد يعنيه هذا لك")
-    static let relatedReading = LocalizedString(en: "Another reading on these dates", ar: "قراءة أخرى في هذه التواريخ")
     static let lookFor = LocalizedString(en: "What to look for", ar: "ما يستحق المتابعة")
     static let readHealthContext = LocalizedString(en: "Read about the health context", ar: "اقرأ عن السياق الصحي")
     static let about = LocalizedString(en: "About this measurement", ar: "عن هذا القياس")
