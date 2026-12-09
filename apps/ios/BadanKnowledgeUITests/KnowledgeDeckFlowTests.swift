@@ -78,7 +78,13 @@ final class KnowledgeDeckFlowTests: XCTestCase {
         app.navigationBars["Topics"].buttons["Done"].tap()
 
         let doseCard = app.staticTexts["Your sleep after a later dose log"]
-        for _ in 0..<19 where !doseCard.exists {
+        for _ in 0..<19 {
+            if doseCard.exists { break }
+            let showMore = button("showMore", in: app)
+            if showMore.exists {
+                showMore.tap()
+                continue
+            }
             let skip = button("skip", in: app)
             XCTAssertTrue(skip.waitForExistence(timeout: 3), "The seeded deck should contain the enabled dose card.")
             reveal(skip, in: app)
