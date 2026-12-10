@@ -1497,7 +1497,7 @@ final class HomeViewModel {
         // construction pattern exactly (never `env.database.main`, per I7). `nil` together when
         // disabled, so `PhaseAwareBaselineReader.read` always falls through to the plain default
         // read for every metric.
-        let cycleModuleEnabled = profileSnapshot.cycleModuleEnabled
+        let cycleModuleEnabled = profileSnapshot.cycleModuleEnabled && !profileSnapshot.cyclePredictionsPaused
         let inputs = HomeFetchInputs(
             measurements: env.measurements, derivation: env.derivation, catalog: env.catalog,
             logging: env.logging, contextAnnotations: env.contextAnnotations,

@@ -175,7 +175,14 @@ struct CycleConsentScreen: View {
                         subtitle: CycleConsentStrings.pausePredictionsSubtitle,
                         isOn: Binding(
                             get: { env.profile.cyclePredictionsPaused },
-                            set: { newValue in env.update { $0.cyclePredictionsPaused = newValue } }
+                            set: { newValue in
+                                do {
+                                    try CycleModuleServices(env: env).setPredictionsPaused(newValue, asOf: env.now())
+                                    env.bumpDataGeneration()
+                                } catch {
+                                    showTransientNotice(CycleConsentStrings.resumeFailedNotice)
+                                }
+                            }
                         )
                     )
                 }
@@ -325,6 +332,9 @@ private enum CycleConsentStrings {
             + "إعادة التفعيل تستأنف من حيث توقفت.")
 
     static let predictionsSectionHeader = LocalizedString(en: "Predictions", ar: "التوقعات")
+    static let resumeFailedNotice = LocalizedString(
+        en: "Couldn't refresh predictions. They remain paused; try turning them on again.",
+        ar: "تعذّر تحديث التوقعات. تظل متوقفة مؤقتاً؛ حاول تفعيلها مجدداً.")
     static let pausePredictionsTitle = LocalizedString(en: "Pause predictions", ar: "إيقاف التوقعات مؤقتًا")
     static let pausePredictionsSubtitle = LocalizedString(
         en: "Keep logging periods and flow as normal. This pauses your next-cycle forecast and "
