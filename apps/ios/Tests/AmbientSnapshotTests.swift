@@ -20,7 +20,7 @@ final class AmbientSnapshotTests: XCTestCase {
     override func setUpWithError() throws {
         dbDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("badan-ambient-db-\(UUID().uuidString)", isDirectory: true)
-        db = try Database(directory: dbDir)
+        db = try Database(directory: dbDir, sensitiveKeyStore: InMemorySensitiveDatabaseKeyStore())
         ambientDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("badan-ambient-container-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: ambientDir, withIntermediateDirectories: true)
@@ -458,4 +458,26 @@ final class AmbientSnapshotTests: XCTestCase {
         XCTAssertEqual(readBack, dto)
         XCTAssertEqual(readBack.effort, dto.effort)
     }
+    func testCacheReplacementAndLegacyReadVerifyBackupExclusion() throws {
+        let store = AmbientSnapshotStore(overrideContainerURL: ambientDir)
+        let dto = AmbientSnapshotDto(generatedAt: clock.now(), language: "en",
+            readiness: RingSnapshot(score: 70, provisional: false), sentence: nil,
+            sleep: nil, medsDue: nil, effort: nil)
+        var file = ambientDir.appendingPathComponent(AmbientSnapshotStore.snapshotFilename)
+        try store.write(dto)
+        for target in [ambientDir!, file] {
+            XCTAssertEqual(try target.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = false
+        try file.setResourceValues(values)
+        try store.write(dto)
+        file.removeAllCachedResourceValues()
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        try file.setResourceValues(values)
+        XCTAssertEqual(store.read(), dto, "reading a legacy cache repairs its exclusion")
+        file.removeAllCachedResourceValues()
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
 }
