@@ -55,11 +55,22 @@ struct AmbientSnapshotStore {
     /// write to a rare race is invisible — the next debounced write a few seconds later corrects it.
     func write(_ dto: AmbientSnapshotDto) throws {
         guard let url = snapshotURL() else { throw AmbientSnapshotStoreError.containerUnavailable }
-        if let dir = containerURL(), !fileManager.fileExists(atPath: dir.path) {
-            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            let directory = url.deletingLastPathComponent()
+            if !fileManager.fileExists(atPath: directory.path) {
+                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
+            // Exclude the owned container before creating atomic-write temporary files, then
+            // verify the final file too: atomic replacement can discard file resource flags.
+            try excludeFromBackup(directory)
+            let data = try Self.encoder.encode(dto)
+            try data.write(to: url, options: .atomic)
+            try excludeFromBackup(url)
+        } catch {
+            // This is a regenerable cache. Do not keep personal bytes when protection fails.
+            try? fileManager.removeItem(at: url)
+            throw error
         }
-        let data = try Self.encoder.encode(dto)
-        try data.write(to: url, options: .atomic)
     }
 
     /// Read the current snapshot, or `nil` if none has ever been written, the container is
@@ -71,8 +82,27 @@ struct AmbientSnapshotStore {
     /// still degrades quietly rather than propagating a decode error to a caller that has no
     /// good way to act on one.
     func read() -> AmbientSnapshotDto? {
-        guard let url = snapshotURL(), let data = try? Data(contentsOf: url) else { return nil }
-        return try? Self.decoder.decode(AmbientSnapshotDto.self, from: data)
+        guard let url = snapshotURL(), fileManager.fileExists(atPath: url.path) else { return nil }
+        do {
+            // Also repair the resource flags of a cache left by an earlier app version.
+            try excludeFromBackup(url.deletingLastPathComponent())
+            try excludeFromBackup(url)
+            return try Self.decoder.decode(AmbientSnapshotDto.self, from: Data(contentsOf: url))
+        } catch {
+            try? fileManager.removeItem(at: url)
+            return nil
+        }
+    }
+
+    private func excludeFromBackup(_ target: URL) throws {
+        var url = target
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        url.removeAllCachedResourceValues()
+        guard try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
+            throw AmbientSnapshotStoreError.backupExclusionFailed
+        }
     }
 
     // Deliberately unconfigured — see `AmbientSnapshotDto`'s header for why the plain Foundation
@@ -83,4 +113,5 @@ struct AmbientSnapshotStore {
 
 enum AmbientSnapshotStoreError: Error {
     case containerUnavailable
+    case backupExclusionFailed
 }

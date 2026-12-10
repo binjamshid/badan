@@ -42,7 +42,7 @@ struct WatchSnapshotStore {
         return directory?.appendingPathComponent("watch_snapshot_cache.json")
     }
 
-    /// Read-only access for the complication bundle, which never writes.
+    /// Shared cache access for the complication bundle; reads also repair backup metadata.
     static func shared() -> WatchSnapshotStore { WatchSnapshotStore() }
 
     /// Best-effort: a failed write here just means a future cold relaunch falls back to
@@ -55,17 +55,40 @@ struct WatchSnapshotStore {
             if !fileManager.fileExists(atPath: directory.path) {
                 try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             }
+            try excludeFromBackup(directory)
             let data = try Self.encoder.encode(CachedEntry(snapshot: snapshot, receivedAt: receivedAt))
             try data.write(to: url, options: .atomic)
+            try excludeFromBackup(url)
         } catch {
-            // Intentionally swallowed — see this method's doc.
+            // A regenerable cache must not retain personal bytes if exclusion fails.
+            try? fileManager.removeItem(at: url)
         }
     }
 
     func read() -> (snapshot: AmbientSnapshotDto, receivedAt: Date)? {
-        guard let url = fileURL(), let data = try? Data(contentsOf: url),
-              let entry = try? Self.decoder.decode(CachedEntry.self, from: data) else { return nil }
-        return (entry.snapshot, entry.receivedAt)
+        guard let url = fileURL(), fileManager.fileExists(atPath: url.path) else { return nil }
+        do {
+            try excludeFromBackup(url.deletingLastPathComponent())
+            try excludeFromBackup(url)
+            let entry = try Self.decoder.decode(CachedEntry.self, from: Data(contentsOf: url))
+            return (entry.snapshot, entry.receivedAt)
+        } catch {
+            try? fileManager.removeItem(at: url)
+            return nil
+        }
+    }
+
+    private enum CacheError: Error { case backupExclusionFailed }
+
+    private func excludeFromBackup(_ target: URL) throws {
+        var url = target
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        url.removeAllCachedResourceValues()
+        guard try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
+            throw CacheError.backupExclusionFailed
+        }
     }
 
     private static let encoder = JSONEncoder()

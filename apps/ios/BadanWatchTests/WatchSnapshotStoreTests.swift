@@ -46,4 +46,23 @@ final class WatchSnapshotStoreTests: XCTestCase {
         XCTAssertEqual(readBack?.snapshot, newer)
         XCTAssertEqual(readBack?.receivedAt.timeIntervalSince1970, 200)
     }
+    func testCacheReplacementAndLegacyReadVerifyBackupExclusion() throws {
+        let store = WatchSnapshotStore(overrideDirectory: directory)
+        var file = directory.appendingPathComponent("watch_snapshot_cache.json")
+        store.write(snapshot: Self.sampleDto, receivedAt: Date(timeIntervalSince1970: 100))
+        for target in [directory!, file] {
+            XCTAssertEqual(try target.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = false
+        try file.setResourceValues(values)
+        store.write(snapshot: Self.sampleDto, receivedAt: Date(timeIntervalSince1970: 200))
+        file.removeAllCachedResourceValues()
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        try file.setResourceValues(values)
+        XCTAssertEqual(store.read()?.receivedAt.timeIntervalSince1970, 200)
+        file.removeAllCachedResourceValues()
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
 }
