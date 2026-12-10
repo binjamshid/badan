@@ -1,6 +1,7 @@
 package net.albayyan.badan.storage
 
 import net.albayyan.badan.storage.migrations.MigrationProvider
+import net.albayyan.badan.storage.migrations.BaselineInvalidationMigration
 import net.albayyan.badan.storage.migrations.MigrationRunner
 import net.albayyan.badan.storage.migrations.Migrations
 import org.junit.Assert.assertEquals
@@ -94,16 +95,19 @@ class MigrationOrderingTest {
         assertEquals("sensitive is not ascending: $sensitiveVersions", sensitiveVersions.sorted(), sensitiveVersions)
     }
 
-    /**
-     * Today `Migrations` must reproduce `Schema.kt` exactly, since every port provider is still an
-     * empty stub. That equality is what makes swapping `Database`'s migration source from
-     * `Schema.*Migrations` to `Migrations.*` a provably behaviour-preserving change at this commit.
-     */
-    @Test fun scaffoldChangesNothingYet() {
-        assertEquals(Schema.mainMigrations.map { it.version }, Migrations.main.map { it.version })
-        assertEquals(Schema.sensitiveMigrations.map { it.version }, Migrations.sensitive.map { it.version })
+    /** Port stubs preserve the exact foundation; the approved audit amendment adds only main v13. */
+    @Test fun scaffoldPreservesFoundationAndAppendsApprovedBaselineValidityMigration() {
+        assertEquals(listOf(13), BaselineInvalidationMigration.main.map { it.version })
+        assertTrue(BaselineInvalidationMigration.sensitive.isEmpty())
+        val expectedMain = (Schema.mainMigrations + BaselineInvalidationMigration.main).sortedBy { it.version }
+        assertEquals(expectedMain, Migrations.main)
         assertEquals(
-            Schema.mainMigrations.flatMap { it.statements },
+            Schema.mainMigrations,
+            Migrations.main.filter { it.version in Schema.mainMigrations.map { foundation -> foundation.version } },
+        )
+        assertEquals(Schema.sensitiveMigrations, Migrations.sensitive)
+        assertEquals(
+            expectedMain.flatMap { it.statements },
             Migrations.main.flatMap { it.statements },
         )
         assertEquals(
