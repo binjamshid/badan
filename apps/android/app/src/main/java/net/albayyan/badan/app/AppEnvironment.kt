@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import net.albayyan.badan.core.AppLanguage
 import net.albayyan.badan.core.Clock
 import net.albayyan.badan.core.LocalizedString
@@ -25,6 +27,7 @@ import net.albayyan.badan.domain.PermissionState
 import net.albayyan.badan.domain.PermissionStatus
 import net.albayyan.badan.platform.health.HealthConnectAdapter
 import net.albayyan.badan.platform.health.HealthDateRange
+import net.albayyan.badan.platform.health.HealthStorePort
 import net.albayyan.badan.domain.derivation.BaselineEngine
 import net.albayyan.badan.domain.derivation.DerivationCoordinator
 import net.albayyan.badan.domain.derivation.DeviationEngine
@@ -36,6 +39,7 @@ import net.albayyan.badan.domain.derivation.StressEngine
 import net.albayyan.badan.domain.journal.ContextAnnotationResolver
 import net.albayyan.badan.domain.journal.ContextAnnotator
 import net.albayyan.badan.domain.ingestion.IngestionPipeline
+import net.albayyan.badan.domain.ingestion.DayAttribution
 import net.albayyan.badan.domain.automation.AutomationEngine
 import net.albayyan.badan.domain.automation.ExportRunnerAutomationRunner
 import net.albayyan.badan.domain.reports.ReportBuilder
@@ -46,6 +50,7 @@ import net.albayyan.badan.platform.notifications.AndroidAutomationPauseNotifier
 import net.albayyan.badan.platform.notifications.AndroidNotificationScheduler
 import net.albayyan.badan.platform.notifications.NotificationClass
 import net.albayyan.badan.platform.notifications.NotificationDecisionEngine
+import net.albayyan.badan.platform.notifications.contains
 import net.albayyan.badan.storage.repositories.AutomationDataFreshnessProbe
 import net.albayyan.badan.storage.repositories.AutomationScheduleRepository
 import net.albayyan.badan.storage.repositories.ExportCursorRepository
@@ -87,16 +92,19 @@ import java.util.TimeZone
  * / services from here. Mutating [profile] (language / depth / theme) re-renders the whole app
  * because it is Compose-observable. Mirror of the iOS `AppEnvironment`.
  */
-class AppEnvironment(context: Context) {
+class AppEnvironment(
+    context: Context,
+    val database: Database = Database.forApp(context.filesDir),
+    val clock: Clock = SystemClock(),
+    private val healthStoreOverride: HealthStorePort? = null,
+) {
 
     // Infrastructure
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    val clock: Clock = SystemClock()
     val appVersion: String = "0.1.0"
     val deviceId: String = resolveDeviceId()
 
-    val database: Database = Database.forApp(context.filesDir)
 
     // Ontology
     val registry: MetricRegistry = MetricRegistry(context.assets)
@@ -112,7 +120,9 @@ class AppEnvironment(context: Context) {
 
     // Repositories
     val measurements: MeasurementRepository = MeasurementRepository(database.main)
-    val derivation: DerivationRepository = DerivationRepository(database.main)
+    val derivation: DerivationRepository = DerivationRepository(database.main).also {
+        database.registerIngestedOnlyTables("baseline_invalidations", "derivation_recompute_queue")
+    }
     val insightsRepo: InsightRepository = InsightRepository(database.main)
     val reconciliation: ReconciliationRepository = ReconciliationRepository(database.main)
     val catalog: CatalogRepository = CatalogRepository(database.main)
@@ -390,7 +400,9 @@ class AppEnvironment(context: Context) {
      */
     suspend fun syncHealthConnect(
         lookbackDays: Int = 90,
-    ): IngestionPipeline.IngestSummary? = withContext(Dispatchers.IO) {
+    ): IngestionPipeline.IngestSummary? = pipelineMutex.withLock {
+        initializeConfiguration()
+        withContext(Dispatchers.IO) {
         val now = clock.now()
         val range = HealthDateRange(now - lookbackDays * MILLIS_PER_DAY, now)
         // The user's real data must never land on top of the fabricated seed. Without this, a
@@ -404,10 +416,11 @@ class AppEnvironment(context: Context) {
         // recurring sync doesn't pay a commit-per-row cost across up to 90 days of history.
         val summary = runCatching {
             database.main.transaction {
-                val result = ingestion.ingest(healthConnect, range)
+                val result = ingestion.ingest(healthStoreOverride ?: healthConnect, range)
                 // The full score pipeline in cross-metric order (EPIC-23/24/25/26), replacing the
                 // bare baseline recompute. It runs inside this one transaction, so each engine reads
                 // the prior engine's just-written rows (effort → sleep → readiness) before commit.
+                recomputeWithdrawnPeriods()
                 derivationCoordinator.recompute(now)
                 result
             }
@@ -417,6 +430,28 @@ class AppEnvironment(context: Context) {
             for (d in 0..3) runCatching { insightEngine.generate(now - d * MILLIS_PER_DAY, tz) }
         }
         summary
+        }
+    }
+
+    /** Historical withdrawals survive process death and are retried with the same batch transaction. */
+    private fun recomputeWithdrawnPeriods() {
+        val tz = java.util.TimeZone.getDefault().id
+        val periods = derivation.queuedRecomputationPeriods()
+        val days = linkedMapOf<String, Long>()
+        for (period in periods) {
+            val day = when {
+                period.startsWith("day:") -> DayAttribution.dateFromDayKey(period.removePrefix("day:"), tz)
+                period.startsWith("session:") -> database.main.query("SELECT start_at FROM sessions WHERE id = ?;",
+                    listOf(period.removePrefix("session:"))).firstOrNull()?.getDate("start_at")
+                else -> null
+            } ?: continue
+            days[period] = DayAttribution.startOfDay(day, tz)
+        }
+        for (day in days.values.toSortedSet()) {
+            // Evaluate through that day's end, so historical sessions ending in the evening are read.
+            derivationCoordinator.recompute(DayAttribution.addingDays(1, day, tz) - 1, tz)
+        }
+        for (period in days.keys) derivation.completeRecomputationPeriod(period)
     }
 
     /**
@@ -569,6 +604,22 @@ class AppEnvironment(context: Context) {
     private var pendingDepthOverride: DepthPolicy? = null
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val configurationMutex = Mutex()
+    private val pipelineMutex = Mutex()
+    @Volatile private var configurationLoaded = false
+
+    /** Worker initialization loads saved settings without demo seeding or Activity lifecycle work. */
+    suspend fun initializeConfiguration() = configurationMutex.withLock {
+        if (!configurationLoaded) {
+            profile = withContext(Dispatchers.IO) { profiles.load() }
+            withContext(Dispatchers.IO) {
+                database.main.transaction {
+                    measurements.separateHealthConnectRmssd(clock.now())
+                }
+            }
+            configurationLoaded = true
+        }
+    }
 
     // MARK: - Lifecycle
 
@@ -577,8 +628,9 @@ class AppEnvironment(context: Context) {
      * [isReady]. The UI shows a calm loading state until ready.
      */
     suspend fun bootstrap() {
+        initializeConfiguration()
         val loaded = withContext(Dispatchers.IO) {
-            var p = profiles.load()
+            var p = profile
             pendingLanguageOverride?.let { p = p.copy(language = it) }
             pendingDepthOverride?.let { p = p.copy(depthPolicy = it) }
             runCatching { seedController.seedIfNeeded(clock.now()) }
@@ -621,16 +673,52 @@ class AppEnvironment(context: Context) {
      * connected user's data is re-read from Health Connect, an unconnected user gets the sample
      * set back. Surfaced as "Delete all data" — see [Strings.deleteAllData].
      */
-    suspend fun resetDemoData() {
+    var resetError by mutableStateOf<LocalizedString?>(null)
+        private set
+
+    suspend fun resetDemoData() = pipelineMutex.withLock {
+        initializeConfiguration()
         isReady = false
-        withContext(Dispatchers.IO) {
-            runCatching { database.resetAll() }
-            // Re-seeding restores fabricated data, so the flag must go back up — `seed()` sets
-            // it. Previously nothing tracked this at all.
-            runCatching { seedController.seed(clock.now()) }
+        resetError = null
+        val liveProfile = profile
+        val connected = isHealthConnectedPersisted() || prefs.getBoolean(RESET_REAL_PENDING_KEY, false)
+        val succeeded = withContext(Dispatchers.IO) {
+            runCatching {
+                // Durable intent survives an interrupted real-store reset and an empty bootstrap.
+                if (connected) check(prefs.edit().putBoolean(RESET_REAL_PENDING_KEY, true)
+                    .putBoolean(SeedController.REAL_DATA_MODE_KEY, true)
+                    .putBoolean(SeedController.DEMO_SEED_ACTIVE_KEY, false).commit())
+                // Revoke standing location consent before wiping records.
+                prefs.edit().putBoolean(ROUTE_CAPTURE_KEY, false).apply()
+                database.resetAll()
+                profiles.save(liveProfile)
+                if (connected) {
+                    prefs.edit().putBoolean(SeedController.DEMO_SEED_ACTIVE_KEY, false).apply()
+                    val store = healthStoreOverride ?: healthConnect
+                    val granted = store.grantedPermissions()
+                    check(granted.any { it in HealthConnectAdapter.permissions }) { "Health permissions unavailable" }
+                    recordHealthConnectPermissions(granted)
+                    val now = clock.now()
+                    database.main.transaction {
+                        ingestion.ingest(store, HealthDateRange(now - 90L * MILLIS_PER_DAY, now))
+                        recomputeWithdrawnPeriods()
+                        derivationCoordinator.recompute(now)
+                    }
+                    prefs.edit().remove(RESET_REAL_PENDING_KEY).apply()
+                } else {
+                    seedController.seed(clock.now())
+                }
+            }.isSuccess
         }
-        profile = profiles.load()
+        profile = liveProfile
         isDemoDataActive = seedController.isDemoDataActive
+        isHealthConnected = withContext(Dispatchers.IO) { readHealthConnectedFromDisk() }
+        if (!succeeded) resetError = LocalizedString(
+            en = "Your data reset did not finish. Check your connection and try again.",
+            ar = "لم تكتمل إعادة ضبط بياناتك. تحقق من الاتصال وأعد المحاولة.",
+        )
+        reconcileBackgroundSchedule()
+        reconcileDecisionNotifications()
         isReady = true
     }
 
@@ -740,6 +828,12 @@ class AppEnvironment(context: Context) {
         val quiet = profile.notifications.quietHours
         for (cls in NotificationClass.timeBased) {
             if (isNotificationClassEnabled(cls)) {
+                val blocked = notificationDeliveries.scheduledForClass(cls)
+                    .any { quiet.contains(it.scheduledFor, notificationZone) }
+                if (blocked) {
+                    notificationScheduler.cancel(cls)
+                    notificationDeliveries.cancelScheduled(cls, now())
+                }
                 runCatching {
                     evaluateAndSchedule(cls, nextDecisionFireAt(cls, now(), notificationZone), lang, quiet)
                 }
@@ -839,7 +933,7 @@ class AppEnvironment(context: Context) {
 
         if (fireAt > at) {
             // The delivery worker closes this row out when it actually posts.
-            notificationScheduler.schedule(cls, fireAt, language, at)
+            notificationScheduler.schedule(cls, fireAt, language, at, reserved.id)
         } else {
             val posted = notificationScheduler.post(cls, language)
             // Close the reserved row out honestly: `delivered` when the system took it, `suppressed`
@@ -872,6 +966,25 @@ class AppEnvironment(context: Context) {
         runCatching { notificationDeliveries.record(cls, fireAt, outcome, at, deviceId) }
             .onFailure { Log.e(TAG, "decision ledger write (${outcome.code}) failed for ${cls.code}", it) }
     }
+
+    /** Delivery-time privacy gate, including delayed workers and exact reservation idempotence. */
+    fun deliverDecisionNotification(cls: NotificationClass, reservationId: String?, fireAt: Long?): Boolean =
+        database.main.transaction {
+            val at = now()
+            val row = notificationDeliveries.reservation(cls, reservationId, fireAt, at)
+                ?: return@transaction false
+            if (row.outcome != NotificationOutcome.SCHEDULED) return@transaction false
+            val allowed = isNotificationClassEnabled(cls) && notificationScheduler.canPost() &&
+                !profile.notifications.quietHours.contains(at, notificationZone)
+            if (!allowed) {
+                notificationDeliveries.transition(row.id, NotificationOutcome.SUPPRESSED, at)
+                return@transaction false
+            }
+            val posted = notificationScheduler.post(cls, language)
+            notificationDeliveries.transition(row.id,
+                if (posted) NotificationOutcome.DELIVERED else NotificationOutcome.SUPPRESSED, at)
+            posted
+        }
 
     /** Close out [cls]'s reserved ledger row once the OS has accepted the post (delivery worker). */
     fun markNotificationDelivered(cls: NotificationClass, at: Long) {
@@ -990,6 +1103,7 @@ class AppEnvironment(context: Context) {
         private const val ONBOARDING_KEY = "badan.onboardingComplete"
         private const val BACKGROUND_SYNC_KEY = "badan.backgroundSyncEnabled"
         private const val ROUTE_CAPTURE_KEY = "badan.routeCaptureEnabled"
+        private const val RESET_REAL_PENDING_KEY = "badan.resetRealPending"
         private const val WRITER_PRIORITY_KEY = "badan.writerPriorityOverrides"
         // EPIC-26 effort-backfill request window (epoch millis); absent keys => nothing queued.
         private const val SCORE_BACKFILL_FROM_KEY = "badan.scoreBackfillFromMillis"
@@ -1015,6 +1129,8 @@ class AppEnvironment(context: Context) {
          * open, which is pre-existing behaviour (nothing has ever closed them on destroy) and is
          * harmless here: a worker holding the older reference keeps working against valid handles.
          */
+        internal fun forgetSharedForTests() { current = null }
+
         fun shared(context: Context): AppEnvironment =
             current ?: synchronized(this) {
                 current ?: AppEnvironment(context.applicationContext)

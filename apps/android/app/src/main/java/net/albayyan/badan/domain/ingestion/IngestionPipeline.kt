@@ -80,20 +80,40 @@ class IngestionPipeline(
          * not a guess about what a sync would do.
          */
         var backfillWindows: List<BackfillWindow> = emptyList(),
+        var deletions: Int = 0,
     )
 
-    fun ingest(port: HealthStorePort, range: HealthDateRange): IngestSummary {
+    fun ingest(port: HealthStorePort, range: HealthDateRange): IngestSummary = measurements.transaction {
+        port.beginReadBatch()
+        ingestBatch(port, range)
+    }
+
+    private fun ingestBatch(port: HealthStorePort, range: HealthDateRange): IngestSummary {
         val now = clock.now()
         val summary = IngestSummary()
 
         // (a) Register sources + devices and build the dedup priority map from descriptors.
         val descriptors = port.sourceDescriptors()
-        val priorityBySource = upsertSourcesAndDevices(descriptors, now)
+        val priorityBySource = upsertSourcesAndDevices(descriptors, now).toMutableMap()
 
         // (b) Pull raw payloads.
         val samples = port.readSamples(range)
         val intervals = port.readIntervals(range)
         val sessionDTOs = port.readSessions(range)
+        val deletedNights = mutableSetOf<String>()
+        val withdrawn = mutableListOf<MeasurementRepository.WithdrawnInput>()
+        val deletions = port.readDeletions()
+        for (deletion in deletions) {
+            val impact = measurements.applyDeletion(deletion, now)
+            withdrawn.addAll(impact.inputs)
+            deletedNights.addAll(impact.sleepNights)
+        }
+        summary.deletions = deletions.size
+        for (night in deletedNights) withdrawn.addAll(measurements.invalidateSleepRollups(night, now))
+        measurements.invalidateDerivedAfterDeletion(withdrawn, now)
+
+        // Writers first observed in the full read also need catalog/provenance and priority.
+        priorityBySource.putAll(upsertSourcesAndDevices(port.sourceDescriptors(), now))
 
         // (c) Instant readings -> raw_samples (canonicalized, provenance stamped).
         for (dto in samples) {
@@ -139,7 +159,7 @@ class IngestionPipeline(
         }
 
         // (d) Episodes -> sessions (+ stages). Record which nights this run touched.
-        val affectedNights = mutableSetOf<String>()
+        val affectedNights = deletedNights.toMutableSet()
         val affectedWorkoutDays = mutableSetOf<String>()
         // Upstream identity -> the BADAN session id it was written under, so a route read in the
         // same pass can be attached without a second lookup per route.

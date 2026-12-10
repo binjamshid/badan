@@ -182,7 +182,7 @@ class AndroidNotificationScheduler(context: Context) {
      * A fire time already in the past runs immediately (delay clamps to zero) rather than being
      * dropped: the caller has already decided this notification is due.
      */
-    fun schedule(cls: NotificationClass, fireAt: Long, language: AppLanguage, now: Long) {
+    fun schedule(cls: NotificationClass, fireAt: Long, language: AppLanguage, now: Long, reservationId: String? = null) {
         val delayMs = maxOf(0L, fireAt - now)
         val request = OneTimeWorkRequest.Builder(DecisionNotificationWorker::class.java)
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
@@ -191,6 +191,8 @@ class AndroidNotificationScheduler(context: Context) {
                 Data.Builder()
                     .putString(DecisionNotificationWorker.KEY_CLASS, cls.code)
                     .putString(DecisionNotificationWorker.KEY_LANGUAGE, language.code)
+                    .putString(DecisionNotificationWorker.KEY_RESERVATION, reservationId)
+                    .putLong(DecisionNotificationWorker.KEY_FIRE_AT, fireAt)
                     .build(),
             )
             .build()

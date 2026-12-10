@@ -6,7 +6,7 @@
     {
       "id": "canonical-rows-v1",
       "file": "canonical-rows-v1.json",
-      "sha256": "021f4b756eabc12a473fec6286a6e5b6b8f8f3d1e4164c15cf46540e04be7ac6",
+      "sha256": "82857346e106c90d8a971fb8979dbcf5661f3979701c0b501acca394bc25a688",
       "readBy": [
         "apps/android/app/src/test/java/net/albayyan/badan/HealthConnectCanonicalParityTest.kt",
         "apps/ios/Tests/CanonicalizationParityTests.swift"

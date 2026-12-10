@@ -13,7 +13,7 @@ package net.albayyan.badan.storage.migrations
  *    AT 3 and AT 2 — not appended past the current head — or the numbering forks permanently
  *    between platforms and needs a hand-maintained mapping comment to recover what equal integers
  *    already give for free (ADR-0012, "Migration numbering stays aligned with iOS").
- *  * **main 12 is the one Android-only number**, and it has no iOS counterpart by construction:
+ *  * **main 12 is an Android-only number**, and it has no iOS counterpart by construction:
  *    it carries the five indexes iOS shipped inside its own v2 that Android's v2 omitted. They
  *    cannot be retrofitted into Android's already-written v2 without changing a migration some
  *    device may have applied, so they get their own number and every statement is
@@ -79,6 +79,9 @@ object MigrationAllocation {
      * applies here for the same reason.
      */
     const val MAIN_INDEX_CATCH_UP = 12
+
+    /** Android-only audit amendment: baseline validity without modifying historical rows. */
+    const val MAIN_BASELINE_INVALIDATION = 13
 
     // ---------------------------------------------------------------------------------------
     // Sensitive DB (badan_sensitive.db) — Schema.kt already holds 1, 3, 4.
@@ -151,6 +154,7 @@ object MigrationAllocation {
         MAIN_DEVICE_ECOSYSTEM to "B2-5",
         MAIN_FEEDBACK_CALIBRATION to "B2-6",
         MAIN_INDEX_CATCH_UP to "B2-3",
+        MAIN_BASELINE_INVALIDATION to "audit-remediation",
     )
 
     /** Every sensitive-DB version that may legally exist, and who owns it. */

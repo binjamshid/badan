@@ -34,9 +34,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * [CATCHUP_LOOKBACK_DAYS] is still passed and still earns its place. A changes token expires after
  * roughly 30 days unused and is invalidated when a permission is revoked and re-granted; the
- * fallback for both is a full windowed re-read, and handing that fallback the connect path's 90
- * days would re-walk a quarter of a year on a background wakeup. Upserts are keyed by upstream
- * identity and idempotent, so the short overlapping window is correct on either path.
+ * adapter recovers at least Health Connect's accessible 30-day history on expiry. The two-day
+ * range is only a caller hint; a global changes feed consumes every changed record, regardless
+ * of its measurement date. Upserts remain idempotent by upstream identity.
  */
 class SyncWorker(
     appContext: Context,
@@ -57,6 +57,14 @@ class SyncWorker(
 
         val env = runCatching { AppEnvironment.shared(applicationContext) }.getOrNull()
             ?: return Result.retry()
+
+        try {
+            env.initializeConfiguration()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            return retryWithinBudget()
+        }
 
         // EPIC-26: the score-backfill path is a pure re-derivation over already-ingested data, so it
         // runs BEFORE (and independently of) the Health-Connect eligibility gate below — it needs no
@@ -275,14 +283,8 @@ class SyncWorker(
 
     private companion object {
         /**
-         * Health Connect's own default history window is 30 days; two days is a catch-up overlap
-         * generous enough to absorb a device that was throttled overnight, without re-walking
-         * history every hour.
-         *
-         * Not superseded by the changes token, which is what the previous "replaced by the changes
-         * token" note implied. This is the width of the *fallback* re-read that runs whenever a
-         * token has expired or been invalidated, so it governs the expensive path rather than the
-         * cheap one — see the class doc.
+         * A caller hint for catch-up. Global changes ignore this date boundary; missing/expired
+         * cursors widen recovery to at least the accessible 30-day history in the adapter.
          */
         const val CATCHUP_LOOKBACK_DAYS = 2
         const val MAX_RETRY_ATTEMPTS = 3

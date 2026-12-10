@@ -123,6 +123,7 @@ fun SettingsScreen() {
         // EPIC-18: preview & verify a backup file (writing back is not wired yet — see the section).
         BackupRestoreSection()
         DataManagementSection(onRequestReset = { showResetConfirm = true })
+        env.resetError?.let { Text(env.s(it), color = colors.critical, style = BadanType.caption) }
     }
 
     // Purge is a real file deletion (the sensitive store is a separate DB) — confirm honestly.
