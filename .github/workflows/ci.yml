@@ -200,6 +200,7 @@ jobs:
       - name: Delta export chain verifies, and a tampered chain does not (EPIC-17)
         run: |
           set -euo pipefail
+          python3 scripts/test_verify_export_chain.py -v
           python3 scripts/verify_export_chain.py packages/fixtures/export/delta-chain
           tampered="$(mktemp -d)"
           cp packages/fixtures/export/delta-chain/delta-run*.json "$tampered/"
