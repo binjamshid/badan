@@ -324,7 +324,7 @@ final class Database {
         // Tables with no `ingestion_path` column: bookkeeping, catalogs, and BADAN-derived rows,
         // none of which a user can enter by hand. All are rebuilt by the backfill/derive chain.
         let ingestedOnlyTables = ["dedup_decisions", "insights", "baselines", "input_manifests",
-                                  "derived_values", "read_anchors", "source_devices", "sources"]
+                                  "derived_values", "derivation_dirty_days", "read_anchors", "source_devices", "sources"]
         // Tables carrying `provenanceCols` (see `Schema`), which mix ingested and manual rows.
         let measurementTables = ["sessions", "interval_records", "raw_samples"]
         let manualPath = IngestionPath.manual.rawValue

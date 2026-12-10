@@ -343,6 +343,21 @@ final class ImportBatchRepository {
     /// second time.
     private func softDeleteBatch(table: String, batchId: String, now: Date) throws {
         for connection in connections(forTable: table) {
+            if connection === db, table != "workout_routes" {
+                let columns = table == "sessions" ? "start_at, tz_id, local_night" : "start_at, tz_id"
+                let rows = try connection.query("SELECT \(columns) FROM \(table) WHERE batch_id = ? AND deleted_at IS NULL;",
+                                                [.text(batchId)])
+                let days = Set(rows.map { row in
+                    row.string("local_night") ?? DayAttribution.localDayKey(row.requireDate("start_at"),
+                                                                           tz: row.requireString("tz_id"))
+                })
+                for day in days {
+                    try db.run("""
+                        INSERT INTO derivation_dirty_days(day_key, updated_at) VALUES (?, ?)
+                        ON CONFLICT(day_key) DO UPDATE SET updated_at = MAX(derivation_dirty_days.updated_at + 1, excluded.updated_at);
+                        """, [.text(day), .date(now)])
+                }
+            }
             try connection.run("""
                 UPDATE \(table) SET deleted_at = ?, updated_at = ? WHERE batch_id = ? AND deleted_at IS NULL;
                 """, [.date(now), .date(now), .text(batchId)])

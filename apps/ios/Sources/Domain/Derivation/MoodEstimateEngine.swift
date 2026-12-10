@@ -173,7 +173,7 @@ struct MoodEstimateWriter {
         self.spec = spec
     }
 
-    /// Compute and persist the estimate for `asOf`'s local day, or write nothing.
+    /// Compute the estimate for `asOf`'s local day, or withdraw any previously live estimate.
     ///
     /// Writing nothing is the common early case and is not an error: the estimate needs two of its
     /// three terms, and a fresh install has no sleep composite (no baseline yet) and no stress trend
@@ -184,33 +184,39 @@ struct MoodEstimateWriter {
         let dayKey = DayAttribution.localDayKey(asOf, tz: tz)
         let periodKey = "day:\(dayKey)"
 
-        let inputs = MoodEstimateEngine.Inputs(
-            sleepScore: try derivation.latestDerived(metricId: MetricID.sleepScore,
-                                                     periodKey: periodKey)?.value,
-            // Read from the row `StressEngine` wrote, NOT recomputed here. A day its density gate
-            // refused has no row, so this term is simply absent — which is exactly the intended
-            // behaviour, and is why the gate cannot be bypassed from this side.
-            autonomicLoad: try derivation.latestDerived(metricId: MetricID.stressDayTrend,
-                                                        periodKey: periodKey)?.value,
-            restingHeartRateSigmas: try restingHeartRateSigmas())
+        let sleep = try derivation.latestDerived(metricId: MetricID.sleepScore, periodKey: periodKey)
+        let stress = try derivation.latestDerived(metricId: MetricID.stressDayTrend, periodKey: periodKey)
+        let rhr = try restingHeartRate(asOf: asOf, tz: tz)
+        let inputs = MoodEstimateEngine.Inputs(sleepScore: sleep?.value, autonomicLoad: stress?.value,
+                                               restingHeartRateSigmas: rhr?.sigmas)
 
-        guard let estimate = MoodEstimateEngine.estimate(inputs, spec: spec) else { return false }
-
-        let unit = registry.definitionOrFallback(MetricID.moodEstimate).canonicalUnit
-        if let existing = try derivation.latestDerived(metricId: MetricID.moodEstimate, periodKey: periodKey),
-           abs(existing.value - estimate.value) < 0.0001 {
+        guard let estimate = MoodEstimateEngine.estimate(inputs, spec: spec) else {
+            try derivation.invalidateDerived(metricId: MetricID.moodEstimate, periodKey: periodKey, at: clock.now())
             return false
         }
 
+        let unit = registry.definitionOrFallback(MetricID.moodEstimate).canonicalUnit
         var manifestInputs: [InputManifest.Input] = []
-        if let s = estimate.sleepComponent {
-            manifestInputs.append(.init(recordId: periodKey, metricId: MetricID.sleepScore, value: s))
+        if let sleep, estimate.sleepComponent != nil {
+            manifestInputs.append(.init(recordId: sleep.id, metricId: MetricID.sleepScore, value: sleep.value))
         }
-        if let a = estimate.autonomicComponent {
-            manifestInputs.append(.init(recordId: periodKey, metricId: MetricID.stressDayTrend, value: a))
+        if let stress, estimate.autonomicComponent != nil {
+            manifestInputs.append(.init(recordId: stress.id, metricId: MetricID.stressDayTrend, value: stress.value))
         }
-        if let r = estimate.restingHeartRateComponent {
-            manifestInputs.append(.init(recordId: periodKey, metricId: MetricID.restingHeartRate, value: r))
+        if let rhr, estimate.restingHeartRateComponent != nil {
+            manifestInputs.append(.init(recordId: rhr.record.id, metricId: MetricID.restingHeartRate,
+                                        value: rhr.record.value))
+        }
+        let confidence = estimate.partial ? 0.5 : 0.8
+        if let existing = try derivation.latestDerived(metricId: MetricID.moodEstimate, periodKey: periodKey),
+           abs(existing.value - estimate.value) < 0.0001,
+           existing.confidence == confidence,
+           existing.algorithmId == spec.output.algorithm.algorithmId,
+           existing.algorithmVersion == spec.output.algorithm.semver,
+           let manifestId = existing.inputManifestId,
+           let oldInputs = try derivation.manifest(id: manifestId)?.inputs,
+           oldInputs == manifestInputs {
+            return false
         }
 
         let manifest = InputManifest(id: ULID.newID(), inputs: manifestInputs)
@@ -222,7 +228,7 @@ struct MoodEstimateWriter {
         try derivation.appendDerived(DerivedValue(
             id: ULID.newID(), metricId: MetricID.moodEstimate, value: estimate.value, unit: unit,
             periodKey: periodKey,
-            confidence: estimate.partial ? 0.5 : 0.8,
+            confidence: confidence,
             provisional: true,
             algorithmId: spec.output.algorithm.algorithmId,
             algorithmVersion: spec.output.algorithm.semver,
@@ -230,15 +236,20 @@ struct MoodEstimateWriter {
         return true
     }
 
-    /// Today's resting heart rate as sigmas above the personal baseline, or nil without either.
-    /// Uses the same three-shape lookup goals use, so "what is this metric's current value?" has one
-    /// implementation in the app rather than two that can disagree.
-    private func restingHeartRateSigmas() throws -> Double? {
-        guard let baseline = try derivation.latestBaseline(metricId: MetricID.restingHeartRate),
-              let current = GoalMetricValue.current(for: MetricID.restingHeartRate,
-                                                    measurements: measurements,
-                                                    derivation: derivation)
-        else { return nil }
-        return baseline.z(of: current)
+    /// Resolve only the requested day's RHR. Another day's measurement must not satisfy the
+    /// minimum-component gate, and its actual row id/value must remain traceable in the manifest.
+    private func restingHeartRate(asOf: Date, tz: String) throws -> (record: IntervalRecord, sigmas: Double)? {
+        let dayKey = DayAttribution.localDayKey(asOf, tz: tz)
+        let dayStart = DayAttribution.startOfDay(asOf, tz: tz)
+        let dayEnd = DayAttribution.addingDays(1, to: dayStart, tz: tz)
+        let records = try measurements.intervalRecords(metricId: MetricID.restingHeartRate,
+            from: DayAttribution.addingDays(-1, to: dayStart, tz: tz), to: dayEnd)
+            .filter { DayAttribution.localDayKey($0.startAt, tz: $0.tzId) == dayKey && $0.value.isFinite }
+        guard let record = records.max(by: {
+            if $0.startAt != $1.startAt { return $0.startAt < $1.startAt }
+            if $0.updatedAt != $1.updatedAt { return $0.updatedAt < $1.updatedAt }
+            return $0.id < $1.id
+        }), let baseline = try derivation.latestBaseline(metricId: MetricID.restingHeartRate) else { return nil }
+        return (record, baseline.z(of: record.value))
     }
 }

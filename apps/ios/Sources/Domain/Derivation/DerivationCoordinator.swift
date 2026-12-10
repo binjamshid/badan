@@ -101,6 +101,43 @@ final class DerivationCoordinator {
         //    doc on `recomputeAll`). `sleep.efficiency` is still emitted — a distinct, still-read metric.
         try baselines.recomputeAll(asOf: asOf, tz: tz, includeInterimReadinessComposite: false)
 
+        // A deleted input also changes later rolling windows, and a numerically identical result
+        // must not retain its old provenance. Repair the union once, in production dependency order.
+        // Captured markers survive any failure, including a failure after withdrawals have committed.
+        let dirty = try baselines.derivation.pendingDirtyDays()
+        let repairDays = deletionRepairDays(dirty.map(\.key), asOf: asOf, tz: tz)
+        if !repairDays.isEmpty {
+            let metrics = [MetricID.effortDay, MetricID.sleepNeed, MetricID.sleepPerformance,
+                MetricID.sleepDebt, MetricID.sleepConsistency, MetricID.sleepDisturbances,
+                MetricID.sleepScore, MetricID.sleepEfficiency, MetricID.readinessScore,
+                MetricID.stressDayTrend, MetricID.moodEstimate]
+            try baselines.derivation.transaction {
+                for day in repairDays {
+                    for metric in metrics {
+                        try baselines.derivation.invalidateDerived(metricId: metric,
+                            periodKey: DayAttribution.dayPeriodKey(day, tz: tz), at: asOf)
+                    }
+                }
+            }
+            for day in repairDays {
+                try effort.computeDay(asOf: day, tz: tz)
+                let end = DayAttribution.addingDays(1, to: day, tz: tz).addingTimeInterval(-0.001)
+                _ = try effort.computeWorkouts(from: day, to: min(end, asOf), tz: tz)
+            }
+            // Gather the normal sleep window but publish only this evaluation day. A later
+            // window's warm-up edge must not overwrite an earlier day's fully gathered result.
+            // Complete ALL sleep writes before readiness/mood consume the resulting rows.
+            for day in repairDays {
+                let end = DayAttribution.addingDays(1, to: day, tz: tz).addingTimeInterval(-0.001)
+                try sleep.recompute(asOf: min(end, asOf), tz: tz, outputFrom: day)
+                try baselines.recomputeAll(asOf: min(end, asOf), metricIds: [], tz: tz,
+                    includeInterimReadinessComposite: false)
+            }
+            // Historical repair does not materialize historical bands: preserve the existing
+            // current-baseline contract, and ensure current eligibility before the final read chain.
+            try baselines.recomputeAll(asOf: asOf, tz: tz, includeInterimReadinessComposite: false)
+        }
+
         // The last `recentScoreDays` local days, so a just-completed day and any late overnight data
         // are re-scored (a changed value APPENDS a fresh row, I2; an unchanged one is skipped).
         let days = recentDayStarts(asOf: asOf, tz: tz)
@@ -121,14 +158,16 @@ final class DerivationCoordinator {
         //    (+ need/debt/consistency/disturbances) for its own window of nights.
         try sleep.recompute(asOf: asOf, tz: tz)
 
+        let readerDays = Set(days + repairDays).sorted()
+
         // 4. Readiness — reads today's `sleep.performance` (step 3) plus the vitals baselines (step 1).
-        for day in days {
+        for day in readerDays {
             try readiness.compute(asOf: day, tz: tz)
         }
 
         // 5. Stress — the density gate, then (only if it clears) a `stress.day_trend` row. A day the
         //    gate refuses writes nothing, which is the common case on phone-and-watch-class data.
-        for day in days {
+        for day in readerDays {
             try stress?.compute(asOf: day, tz: tz)
         }
 
@@ -139,8 +178,13 @@ final class DerivationCoordinator {
         //    here, and there is no path from this engine to the intraday index `StressEngine`
         //    declines to compute. Writes nothing when fewer than two terms exist, which is the normal
         //    state of a fresh install.
-        for day in days {
+        for day in readerDays {
             _ = try mood?.compute(asOf: day, tz: tz)
+        }
+        for marker in dirty {
+            guard let day = DayAttribution.date(fromDayKey: marker.key, tz: tz),
+                  day <= DayAttribution.startOfDay(asOf, tz: tz) else { continue }
+            try baselines.derivation.clearDirtyDay(marker.key, updatedAt: marker.updatedAt)
         }
     }
 
@@ -164,7 +208,7 @@ final class DerivationCoordinator {
         // sleep's gather window reaches back over the recent nights. (Nights older than sleep's fixed
         // window are not re-scored here — that is the nature of a bounded rolling measure, not a gap
         // this method can close by widening `from`.)
-        try baselines.recomputeAll(asOf: to, tz: tz, includeInterimReadinessComposite: false)
+        try recompute(asOf: to, tz: tz)
 
         var touched = 0
         // Effort owns its own oldest→newest day+workout loop over the FULL window (append + supersede,
@@ -187,6 +231,27 @@ final class DerivationCoordinator {
     }
 
     // MARK: - Helpers
+
+    /// Finite contract-derived dependency reach. Adding the horizons covers the baseline→sleep
+    /// and effort→sleep chains as well as raw→stress→mood. Coalescing via a set keeps overlapping
+    /// tombstone/undo batches from scoring the same day repeatedly. No future day is synthesized.
+    func deletionRepairDays(_ keys: [String], asOf: Date, tz: String) -> [Date] {
+        let horizon = baselines.deletionLookaheadDays + sleep.deletionLookaheadDays
+            + (stress?.deletionLookaheadDays ?? 0)
+        let today = DayAttribution.startOfDay(asOf, tz: tz)
+        var result = Set<Date>()
+        for key in keys {
+            guard let date = DayAttribution.date(fromDayKey: key, tz: tz), date <= today else { continue }
+            // Produce the prior effort day before sleep resolves its soft input.
+            var day = DayAttribution.addingDays(-1, to: date, tz: tz)
+            let end = min(today, DayAttribution.addingDays(horizon, to: date, tz: tz))
+            while day <= end {
+                result.insert(day)
+                day = DayAttribution.addingDays(1, to: day, tz: tz)
+            }
+        }
+        return result.sorted()
+    }
 
     /// The last `recentScoreDays` local-day starts up to and including `asOf`'s day, oldest first.
     /// Day-stepped via `DayAttribution` (DST-safe), matching every other calendar walk in the app.
