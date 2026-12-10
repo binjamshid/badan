@@ -53,7 +53,7 @@ def _attested_key(api, client):
     return key_id, leaf_key
 
 
-def _payload(key_id, leaf_key, *, counter=1, footprints=None, client_data=b"batch", **overrides):
+def _payload(key_id, leaf_key, *, counter=1, footprints=None, client_data=None, **overrides):
     body = {
         "schemaVersion": 1,
         "appVersion": "1.1",
@@ -68,13 +68,17 @@ def _payload(key_id, leaf_key, *, counter=1, footprints=None, client_data=b"batc
                 "calibrationApplied": True,
             }
         ],
+    }
+    body.update(overrides)
+    if client_data is None:
+        client_data = json.dumps(body, separators=(",", ":")).encode()
+    body.update({
         "keyId": base64.b64encode(key_id).decode(),
         "assertion": base64.b64encode(
             _build_assertion(leaf_key, counter=counter, client_data=client_data)
         ).decode(),
         "clientData": base64.b64encode(client_data).decode(),
-    }
-    body.update(overrides)
+    })
     return body
 
 
@@ -328,6 +332,48 @@ def test_an_assertion_over_different_client_data_is_rejected(api):
     body["clientData"] = base64.b64encode(b"a different batch").decode()
 
     assert client.post("/v1/footprints", json=body).status_code == 401
+
+
+@pytest.mark.parametrize("mutation", ["direction", "metric", "version"])
+def test_signed_batch_cannot_authenticate_a_changed_envelope_or_burn_counter(api, mutation):
+    client = TestClient(api.app)
+    key_id, leaf_key = _attested_key(api, client)
+    original = _payload(key_id, leaf_key)
+    changed = json.loads(json.dumps(original))
+    if mutation == "direction":
+        changed["footprints"][0]["direction"] = "under"
+    elif mutation == "metric":
+        changed["footprints"][0]["metricId"] = "sleep.score"
+    else:
+        changed["appVersion"] = "9.9"
+
+    assert client.post("/v1/footprints", json=changed).status_code == 401
+    assert _rows(api) == []
+    assert api.attested_key_store.assertion_counter(key_id) == 0
+    assert client.post("/v1/footprints", json=original).status_code == 200
+    assert client.post("/v1/footprints", json=original).status_code == 401
+
+
+def test_signed_payload_allows_json_key_order_and_whitespace_without_content_changes(api):
+    client = TestClient(api.app)
+    key_id, leaf_key = _attested_key(api, client)
+    envelope = _payload(key_id, leaf_key)
+    signed_payload = json.loads(base64.b64decode(envelope["clientData"]))
+    reordered = dict(reversed(list(signed_payload.items())))
+    body = _payload(key_id, leaf_key, client_data=json.dumps(reordered, indent=2).encode())
+    assert client.post("/v1/footprints", json=body).status_code == 200
+
+
+def test_unknown_fields_in_signed_bytes_are_rejected_without_consuming_counter(api):
+    client = TestClient(api.app)
+    key_id, leaf_key = _attested_key(api, client)
+    original = _payload(key_id, leaf_key)
+    signed_payload = json.loads(base64.b64decode(original["clientData"]))
+    signed_payload["readingValue"] = 72
+    body = _payload(key_id, leaf_key, client_data=json.dumps(signed_payload).encode())
+    assert client.post("/v1/footprints", json=body).status_code == 401
+    assert _rows(api) == []
+    assert api.attested_key_store.assertion_counter(key_id) == 0
 
 
 # --- Retention and G8 -------------------------------------------------------
