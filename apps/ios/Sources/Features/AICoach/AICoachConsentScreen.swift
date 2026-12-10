@@ -231,11 +231,9 @@ private enum AICoachConsentStrings {
 
     static let leavesHeader = LocalizedString(en: "What leaves this device", ar: "ما الذي يغادر جهازك")
     static let pointQueryAndContext = LocalizedString(
-        en: "The question you type, plus a short named summary — for example today's Readiness, "
-            + "Effort, and Sleep scores, each shown with its confidence and the published method "
-            + "that produced it.",
-        ar: "السؤال الذي تكتبه، مع ملخص قصير مسمّى — مثل نتائج الجاهزية والجهد والنوم لهذا اليوم، "
-            + "موضّحة مع مستوى الثقة والطريقة المنشورة التي أنتجتها.")
+        en: "Your current question, plus today's Readiness, Effort and Sleep summaries when available, with confidence, method and date. Earlier messages stay on this screen and are not sent with later questions.",
+        ar: "سؤالك الحالي، مع ملخصات الجاهزية والجهد والنوم لهذا اليوم عند توفرها، مع الثقة والطريقة والتاريخ. تبقى الرسائل السابقة في هذه الشاشة ولا تُرسَل مع الأسئلة التالية.")
+
     static let pointNeverRaw = LocalizedString(
         en: "Never your raw measurements, and never an export bundle — only the small summary "
             + "shown to you before you send.",
@@ -244,23 +242,17 @@ private enum AICoachConsentStrings {
 
     static let whereHeader = LocalizedString(en: "Where it goes", ar: "إلى أين يذهب")
     static let pointHostedService = LocalizedString(
-        en: "To BADAN's own server, which forwards your question to a hosted AI service to "
-            + "generate a reply. The server keeps no accounts and no copy of your questions or "
-            + "replies.",
-        ar: "إلى خادم بدن الخاص، الذي يمرّر سؤالك إلى خدمة ذكاء اصطناعي مستضافة لإنشاء إجابة. لا "
-            + "يحتفظ الخادم بأي حسابات ولا بأي نسخة من أسئلتك أو إجاباتك.")
+        en: "To BADAN's server, which forwards your question and summary through OpenRouter to a hosted AI model. BADAN does not retain a copy of your questions or replies. The hosted provider processes what you send under its own policies.",
+        ar: "إلى خادم بدن الذي يمرّر سؤالك وملخصك عبر OpenRouter إلى نموذج ذكاء اصطناعي مستضاف. لا يحتفظ بدن بنسخة من أسئلتك أو إجاباتك. يعالج مزوّد الخدمة المستضافة ما ترسله وفق سياساته الخاصة.")
 
     static let neverHeader = LocalizedString(en: "What this never does", ar: "ما لا يفعله هذا أبداً")
     static let pointNoAccount = LocalizedString(
-        en: "No account is created — BADAN still has none. Turning this on only issues an "
-            + "anonymous device token so the server can tell devices apart.",
-        ar: "لا يُنشأ أي حساب — يبقى بدن بلا حسابات. تفعيل هذا الخيار يصدر فقط رمزًا مجهولاً خاصًا "
-            + "بالجهاز كي يستطيع الخادم التمييز بين الأجهزة.")
+        en: "Enabling the coach does not create or require an account. It issues a device token for access to the coach; BADAN's optional account is separate.",
+        ar: "لا يتطلب تفعيل المدرب حساباً ولا ينشئ حساباً. يصدر رمزاً للجهاز للوصول إلى المدرب؛ وحساب بدن الاختياري منفصل عنه.")
+
     static let pointReversible = LocalizedString(
-        en: "Turn it off anytime, right here. Your device token is deleted immediately and "
-            + "nothing more is sent — turning it back on later starts fresh with a new token.",
-        ar: "أوقفه في أي وقت من هنا مباشرة. يُحذف رمز جهازك فورًا ولا يُرسَل أي شيء آخر — وإعادة "
-            + "تفعيله لاحقًا تبدأ من جديد برمز جديد.")
+        en: "Turn it off anytime here. Your device token is deleted immediately and the app asks the server to revoke it. No further questions can be sent; a question already sent may finish processing. Turning it on again issues a new token.",
+        ar: "أوقفه في أي وقت هنا. يُحذف رمز جهازك فوراً ويطلب التطبيق من الخادم إلغاءه. لا يمكن إرسال أسئلة جديدة؛ وقد تكتمل معالجة سؤال أُرسل بالفعل. إعادة التفعيل تُصدر رمزاً جديداً.")
 
     static let enableAction = LocalizedString(en: "Turn on AI coach", ar: "تفعيل المدرب الذكي")
     static let enableFailedNotice = LocalizedString(
@@ -296,9 +288,7 @@ private enum AICoachConsentStrings {
     static let moduleSectionHeader = LocalizedString(en: "AI coach", ar: "المدرب الذكي")
     static let moduleToggleTitle = LocalizedString(en: "AI coach", ar: "المدرب الذكي")
     static let moduleToggleSubtitle = LocalizedString(
-        en: "Turn this off to stop sending anything to the AI service right away. Nothing from "
-            + "this conversation is saved on this device or the server, so there's nothing else "
-            + "to remove.",
-        ar: "أوقف هذا لإيقاف إرسال أي شيء إلى خدمة الذكاء الاصطناعي فورًا. لا يُحفظ أي شيء من هذه "
-            + "المحادثة على هذا الجهاز أو على الخادم، فلا يوجد شيء آخر لإزالته.")
+        en: "Turn this off to stop sending new questions. Earlier messages are held only in this screen's memory, and BADAN does not retain them on its server. A question already sent may finish processing.",
+        ar: "أوقف هذا لمنع إرسال أسئلة جديدة. تُحفظ الرسائل السابقة فقط في ذاكرة هذه الشاشة، ولا يحتفظ بها بدن على خادمه. وقد تكتمل معالجة سؤال أُرسل بالفعل.")
+
 }

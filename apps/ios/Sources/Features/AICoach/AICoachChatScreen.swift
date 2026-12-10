@@ -13,7 +13,7 @@ private struct AICoachTurn: Identifiable, Equatable {
     let id = UUID()
     let kind: Kind
     let text: String
-    let contextIncluded: AICoachContextAssembler.ContextBundle?
+    let contextIncluded: String?
 }
 
 /// The AI coach's chat surface (A9 / ADR-0010 / D-22). Reachable ONLY when
@@ -24,8 +24,7 @@ private struct AICoachTurn: Identifiable, Equatable {
 /// `RouteConsentStore`'s two-gate reasoning this codebase already applies elsewhere.
 ///
 /// Conversation history is in-memory (`@State`) ONLY — never persisted to disk on this device,
-/// matching `backend/api/main.py`'s own promise that the server keeps none either ("holds no user
-/// accounts, no health data, and no conversation history"). Leaving this screen loses the
+/// and earlier turns never enter a later request. Leaving this screen loses the
 /// transcript; that is the deliberate, honest behavior, not a bug.
 struct AICoachChatScreen: View {
     @Environment(AppEnvironment.self) private var env
@@ -33,10 +32,12 @@ struct AICoachChatScreen: View {
     @State private var turns: [AICoachTurn] = []
     @State private var draft = ""
     @State private var isSending = false
+    @State private var pendingRequest: AICoachRequestBuilder.PreparedRequest?
+    @State private var inputNotice: LocalizedString?
 
     var body: some View {
         VStack(spacing: 0) {
-            if !client.isEnabled {
+            if !env.profile.aiCoachEnabled || !client.isEnabled {
                 notEnabledState
             } else {
                 transcript
@@ -55,6 +56,35 @@ struct AICoachChatScreen: View {
                 }
                 .accessibilityLabel(Text(AICoachChatStrings.manageAction, language: env.language))
             }
+        }
+        .sheet(item: $pendingRequest) { request in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: BadanSpace.space4) {
+                        Text(env.s(AICoachChatStrings.previewScope))
+                            .font(BadanFont.bodyCompact)
+                        Text(request.query).font(BadanFont.body)
+                        Text(env.s(AICoachChatStrings.contextIncludedLabel))
+                            .font(BadanFont.body.weight(.semibold))
+                        Text(request.contextText).font(BadanFont.caption.monospaced())
+                    }
+                    .padding(BadanSpace.space4)
+                }
+                .navigationTitle(env.s(AICoachChatStrings.previewTitle))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(env.s(AICoachChatStrings.cancelAction)) { pendingRequest = nil }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(env.s(AICoachChatStrings.sendAction)) {
+                            pendingRequest = nil
+                            send(request)
+                        }
+                        .disabled(isSending || !env.profile.aiCoachEnabled || !client.isEnabled)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -117,7 +147,7 @@ struct AICoachChatScreen: View {
                 }
                 .padding(BadanSpace.space4)
             }
-            .onChange(of: turns.count) { _, _ in
+            .onChange(of: turns.last?.id) { _, _ in
                 guard let last = turns.last else { return }
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
@@ -179,9 +209,9 @@ struct AICoachChatScreen: View {
     /// The transparency disclosure: exactly the text that accompanied THIS query, in the same
     /// rendering `AICoachContextAssembler.renderForRequest` used to build the request itself — so
     /// what's shown here can never drift from what was actually sent.
-    private func contextDisclosure(_ bundle: AICoachContextAssembler.ContextBundle) -> some View {
+    private func contextDisclosure(_ context: String) -> some View {
         DisclosureGroup {
-            Text(AICoachContextAssembler.renderForRequest(bundle, language: env.language))
+            Text(context)
                 .font(BadanFont.caption.monospaced())
                 .foregroundStyle(BadanColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -196,76 +226,91 @@ struct AICoachChatScreen: View {
     // MARK: - Composer
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: BadanSpace.space2) {
-            TextField(env.s(AICoachChatStrings.composerPlaceholder), text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...4)
-                .padding(BadanSpace.space3)
-                .background(BadanColor.surface, in: RoundedRectangle(cornerRadius: BadanRadius.control, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: BadanRadius.control, style: .continuous)
-                        .stroke(BadanColor.separator, lineWidth: 1)
-                )
-                .submitLabel(.send)
-                .onSubmit { send() }
-                .disabled(isSending)
+        VStack(alignment: .leading, spacing: BadanSpace.space2) {
+            HStack(alignment: .bottom, spacing: BadanSpace.space2) {
+                TextField(env.s(AICoachChatStrings.composerPlaceholder), text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...4)
+                    .padding(BadanSpace.space3)
+                    .background(BadanColor.surface, in: RoundedRectangle(cornerRadius: BadanRadius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: BadanRadius.control, style: .continuous)
+                            .stroke(BadanColor.separator, lineWidth: 1)
+                    )
+                    .submitLabel(.send)
+                    .onSubmit { prepareSend() }
+                    .disabled(isSending)
 
-            Button {
-                send()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(canSend ? BadanColor.primary : BadanColor.textSecondary)
+                Button {
+                    prepareSend()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(canSend ? BadanColor.primary : BadanColor.textSecondary)
+                }
+                .disabled(!canSend)
+                .frame(minWidth: BadanSpace.touchMin, minHeight: BadanSpace.touchMin)
+                .accessibilityLabel(Text(AICoachChatStrings.sendAction, language: env.language))
             }
-            .disabled(!canSend)
-            .frame(minWidth: BadanSpace.touchMin, minHeight: BadanSpace.touchMin)
-            .accessibilityLabel(Text(AICoachChatStrings.sendAction, language: env.language))
+            if let inputNotice {
+                Text(env.s(inputNotice))
+                    .font(BadanFont.caption)
+                    .foregroundStyle(BadanColor.outOfBand)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(BadanSpace.space3)
         .background(BadanColor.background)
+        .onChange(of: draft) { _, _ in inputNotice = nil }
     }
 
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending && pendingRequest == nil && env.profile.aiCoachEnabled && client.isEnabled
     }
 
     // MARK: - Send
 
-    private func send() {
-        let query = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !isSending else { return }
-        draft = ""
-
-        // Assembled fresh for THIS turn — never cached from a prior send — so "what was included"
-        // always reflects the scores as they stood at the moment this specific query was sent.
+    private func prepareSend() {
+        guard canSend else { return }
+        // The assembler can only read the non-sensitive namespace. Freeze its small summary
+        // now, before confirmation; changing data while the preview is open cannot widen it.
         let bundle = (try? AICoachContextAssembler.assembleToday(
             derivation: AICoachContextAssembler.NonSensitiveDerivation(env.database),
             now: env.now(), tz: TimeZone.current.identifier))
             ?? AICoachContextAssembler.ContextBundle(items: [], asOfDayKey: "")
-
-        turns.append(AICoachTurn(kind: .user, text: query, contextIncluded: bundle))
-        isSending = true
-
-        let contextText = AICoachContextAssembler.renderForRequest(bundle, language: env.language)
-        let systemContent = env.s(AICoachChatStrings.systemPreamble) + "\n\n" + contextText
-        var messages: [AICoachMessage] = [AICoachMessage(role: .system, content: systemContent)]
-        messages += turns.compactMap { turn in
-            switch turn.kind {
-            case .user: return AICoachMessage(role: .user, content: turn.text)
-            case .assistant: return AICoachMessage(role: .assistant, content: turn.text)
-            case .error: return nil
-            }
+        do {
+            pendingRequest = try AICoachRequestBuilder.prepare(
+                query: draft, bundle: bundle, language: env.language,
+                systemPreamble: env.s(AICoachChatStrings.systemPreamble))
+            inputNotice = nil
+        } catch AICoachRequestBuilder.PreparationError.queryTooLong {
+            inputNotice = AICoachChatStrings.questionTooLong
+            Announce.failure(env.s(AICoachChatStrings.questionTooLong))
+        } catch {
+            inputNotice = AICoachChatStrings.genericErrorNotice
         }
+    }
 
+    private func appendTurn(_ turn: AICoachTurn) {
+        turns.append(turn)
+        // Display-only history stays in memory and is never an input to a request.
+        if turns.count > 40 { turns.removeFirst(turns.count - 40) }
+    }
+
+    private func send(_ request: AICoachRequestBuilder.PreparedRequest) {
+        guard !isSending, env.profile.aiCoachEnabled, client.isEnabled else { return }
+        draft = ""
+        appendTurn(AICoachTurn(kind: .user, text: request.query, contextIncluded: request.contextText))
+        isSending = true
         Task {
             do {
-                let reply = try await client.sendChat(messages: messages)
+                let reply = try await client.sendChat(messages: request.messages)
                 isSending = false
-                turns.append(AICoachTurn(kind: .assistant, text: reply, contextIncluded: nil))
+                appendTurn(AICoachTurn(kind: .assistant, text: reply, contextIncluded: nil))
             } catch {
                 isSending = false
                 let notice = errorNotice(for: error)
-                turns.append(AICoachTurn(kind: .error(notice), text: "", contextIncluded: nil))
+                appendTurn(AICoachTurn(kind: .error(notice), text: "", contextIncluded: nil))
                 Announce.failure(env.s(notice))
             }
         }
@@ -312,6 +357,14 @@ private enum AICoachChatStrings {
     static let thinking = LocalizedString(en: "Thinking…", ar: "جارٍ التفكير…")
     static let youLabel = LocalizedString(en: "You", ar: "أنت")
     static let coachLabel = LocalizedString(en: "AI coach", ar: "المدرب الذكي")
+    static let previewTitle = LocalizedString(en: "Review before sending", ar: "راجع قبل الإرسال")
+    static let cancelAction = LocalizedString(en: "Cancel", ar: "إلغاء")
+    static let previewScope = LocalizedString(
+        en: "Only this question and the summary below will be sent to the hosted AI. Earlier messages stay on this screen and are not sent again.",
+        ar: "سيُرسَل هذا السؤال والملخص أدناه فقط إلى خدمة الذكاء الاصطناعي المستضافة. تبقى الرسائل السابقة في هذه الشاشة ولا تُرسَل مجدداً.")
+    static let questionTooLong = LocalizedString(
+        en: "Keep your question within 4,000 characters. Nothing has been sent.",
+        ar: "اجعل سؤالك في حدود ٤٬٠٠٠ حرف. لم يُرسَل شيء.")
     static let contextIncludedLabel = LocalizedString(en: "Context included", ar: "السياق المُرسَل")
 
     static let notEnabledTitle = LocalizedString(en: "AI coach isn't on yet", ar: "المدرب الذكي غير مفعّل بعد")

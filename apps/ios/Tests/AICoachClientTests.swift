@@ -383,6 +383,50 @@ final class AICoachClientTests: XCTestCase {
         XCTAssertEqual(decoded["messages"], messages)
     }
 
+    func testPreparedRequestsStayWithinScopeAfterTwentyFiveQuestions() async throws {
+        let transport = MockAICoachTransport(responses: (0..<25).map { _ in
+            .success(status: 200, json: ["reply": "synthetic reply"])
+        })
+        let client = AICoachClient(transport: transport,
+            tokenStore: InMemoryAICoachDeviceTokenStore("synthetic-token"),
+            attestKeyStore: InMemoryAICoachAttestKeyStore(),
+            baseURL: URL(string: "https://coach.test")!)
+        let bundle = AICoachContextAssembler.ContextBundle(items: [], asOfDayKey: "2026-10-09")
+        for index in 0..<25 {
+            let prepared = try AICoachRequestBuilder.prepare(query: "question \(index)",
+                bundle: bundle, language: .en, systemPreamble: "synthetic instruction")
+            XCTAssertEqual(transport.captured.count, index, "preparation/preview must be local")
+            _ = try await client.sendChat(messages: prepared.messages)
+            let body = try XCTUnwrap(transport.captured[index].httpBody)
+            let decoded = try JSONDecoder().decode([String: [AICoachMessage]].self, from: body)
+            let messages = try XCTUnwrap(decoded["messages"])
+            XCTAssertEqual(messages, prepared.messages, "send the exact frozen preview")
+            XCTAssertEqual(messages.count, 2)
+            XCTAssertEqual(messages.last?.content, "question \(index)")
+            XCTAssertEqual(messages.first?.content, "synthetic instruction\n\n" + prepared.contextText)
+            XCTAssertNil(body.range(of: Data("synthetic reply".utf8)))
+        }
+    }
+
+    func testPreparationRejectsOversizedUnicodeAndContextLocally() throws {
+        let bundle = AICoachContextAssembler.ContextBundle(items: [], asOfDayKey: "")
+        let limit = AICoachRequestBuilder.maximumContentCharacters
+        let valid = try AICoachRequestBuilder.prepare(query: String(repeating: "س", count: limit),
+            bundle: bundle, language: .ar, systemPreamble: "instruction")
+        XCTAssertEqual(valid.query.unicodeScalars.count, limit)
+        // A combining accent makes each grapheme two code points, as counted by the server.
+        for query in [String(repeating: "س", count: limit + 1), String(repeating: "e\u{301}", count: 2_001)] {
+            XCTAssertThrowsError(try AICoachRequestBuilder.prepare(query: query,
+                bundle: bundle, language: .ar, systemPreamble: "instruction")) {
+                XCTAssertEqual($0 as? AICoachRequestBuilder.PreparationError, .queryTooLong)
+            }
+        }
+        XCTAssertThrowsError(try AICoachRequestBuilder.prepare(query: "question",
+            bundle: bundle, language: .en, systemPreamble: String(repeating: "x", count: limit))) {
+            XCTAssertEqual($0 as? AICoachRequestBuilder.PreparationError, .contextTooLong)
+        }
+    }
+
     func testSendChatMapsA429ToServerErrorWithTheStatusPreserved() async throws {
         let transport = MockAICoachTransport(responses: [.success(status: 429, json: ["detail": "rate limit exceeded"])])
         let client = AICoachClient(transport: transport, tokenStore: InMemoryAICoachDeviceTokenStore("t"),
