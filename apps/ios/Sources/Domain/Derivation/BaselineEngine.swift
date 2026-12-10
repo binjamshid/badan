@@ -58,9 +58,9 @@ final class BaselineEngine {
     /// Rebuild the baseline band for one metric as of `asOf`, under a covariate context (EPIC-39
     /// prep — `"default"` is the unconditioned baseline; a cycle phase or other context stores a
     /// PARALLEL band additively, never overwriting the default). Gathers the metric's per-day
-    /// values over ITS OWN window and materializes a fresh baseline row. No-op when the metric has
-    /// no data in the window, or when the spec did not load (a missing contract computes nothing
-    /// rather than inventing a band).
+    /// values over ITS OWN window and materializes a fresh baseline row. An empty/invalid window
+    /// withdraws current eligibility while retaining the band's audit rows. A missing contract
+    /// computes nothing rather than inventing a band.
     ///
     /// `tz` defaults to the device's current timezone (matching every other `TimeZone.current
     /// .identifier`-defaulted call site in this app) since callers today don't thread a per-record
