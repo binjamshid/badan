@@ -848,35 +848,17 @@ jobs:
       - name: Assemble debug
         working-directory: apps/android
         run: ./gradlew :app:assembleDebug --no-daemon
-      # ADR-0011 / D-37 boundary check. "BADAN has no INTERNET permission" has only ever been
-      # asserted by reading the SOURCE manifest (apps/android/app/src/main/AndroidManifest.xml,
-      # which carries a comment noting the permission is deliberately absent) — but GMS, Play
-      # Billing and Play Integrity all merge their OWN permissions into the final MERGED
-      # manifest, and nothing has ever checked that merged output. Meanwhile
-      # docs/PRIVACY_POLICY.md and docs/legal/privacy.html both state, in the present tense, that
-      # BADAN transmits nothing off-device. If a dependency silently merged in INTERNET, those
-      # documents would be false and nothing would say so.
-      #
-      # Android WILL legitimately gain INTERNET later — D-22 (AI coach), D-37 (telemetry), and
-      # the REST export destination all need it (see
-      # apps/android/app/src/main/java/net/albayyan/badan/export/destinations/
-      # RestDestinationAvailability.kt:14, which already names manifest INTERNET as one of four
-      # things that must move together before that deliverer ships). So this is an ALLOWLIST with
-      # a paper trail, not a permanent ban — it just starts empty, because none of those three
-      # things have landed on Android yet.
-      #
-      # :app:processReleaseMainManifest is the AGP 8.9.1 task that produces the merged manifest
-      # (confirmed via the AGP task graph naming — process<Variant>MainManifest — the modern
-      # replacement for the older process<Variant>Manifest task name; this could not be verified
-      # against a live `./gradlew :app:tasks --all` locally because sibling Android-port tasks
-      # held the Gradle config-cache lock at the time this step was written, so re-verify if this
-      # step ever reports "could not locate the merged manifest output" below). The exact output
-      # path under app/build/ has moved between AGP versions, so it is DISCOVERED with `find`
-      # rather than hardcoded.
-      #
-      # Runnable locally exactly as written: cd apps/android && ./gradlew :app:processReleaseMainManifest
-      # then grep the discovered merged_manifest/release/.../AndroidManifest.xml.
-      - name: Merged manifest carries no un-allowlisted android.permission.INTERNET (ADR-0011 / D-37)
+      # ADR-0011 / D-37: inspect the merged artifact because bundled OCR's transitive
+      # support libraries can contribute INTERNET even when the source manifest omits it.
+      # The removal rule preserves the accepted Android offline contract. A declared
+      # permission establishes capability; this gate does not assert observed transmission.
+      # Future AI coach, telemetry or REST delivery requires an explicit product/privacy
+      # decision and a corresponding source/gate change before enabling networking.
+      # AGP's processReleaseMainManifest output path varies by version; discover it below.
+      # Run locally from apps/android, then inspect with the same structural checker.
+      - name: Offline permission gate positive and negative controls
+        run: python3 scripts/test_android_network_permission.py
+      - name: Merged manifest respects the Android offline contract (ADR-0011 / D-37)
         working-directory: apps/android
         run: |
           set -euo pipefail
@@ -888,23 +870,10 @@ jobs:
           fi
           echo "merged manifest: $MERGED"
 
-          # Reasons INTERNET is permitted in the merged manifest, one per array entry. EMPTY
-          # today. When D-22, D-37, or the REST export destination legitimately add it, add a
-          # citation here (e.g. "D-22 AI coach — ADR-0010") AND add the explicit
-          # <uses-permission android:name="android.permission.INTERNET" /> to the SOURCE manifest
-          # AND update docs/PRIVACY_POLICY.md / docs/legal/privacy.html in the same change — see
-          # RestDestinationAvailability.kt's own KDoc for why all of these move together.
-          INTERNET_ALLOWLIST=()
-
-          if grep -q 'android.permission.INTERNET' "$MERGED"; then
-            if [ "${#INTERNET_ALLOWLIST[@]}" -eq 0 ]; then
-              echo "::error::merged manifest ($MERGED) carries android.permission.INTERNET and the allowlist is empty. docs/PRIVACY_POLICY.md and docs/legal/privacy.html assert, in the present tense, that BADAN transmits nothing off-device — an un-allowlisted INTERNET permission in the merged manifest contradicts that claim. If this is a genuine, intended addition, add a justified entry to INTERNET_ALLOWLIST in this step AND update the privacy copy AND the source manifest in the same change."
-              exit 1
-            fi
-            echo "android.permission.INTERNET present in merged manifest, allowlisted: ${INTERNET_ALLOWLIST[*]}"
-          else
-            echo "merged manifest carries no android.permission.INTERNET (expected — source manifest deliberately omits it)"
-          fi
+          # SDK contributions are removed at the source manifest. A future intentional network
+          # capability requires a separately scoped source/consent/policy change, not a silent
+          # allowlist entry. Inspect XML elements so comments cannot trigger a false positive.
+          python3 ../../scripts/check_android_network_permission.py "$MERGED"
       - name: Lint (non-blocking)
         # Pre-existing lint errors in app resources are outside this job's scope to fix;
         # this step surfaces new issues without failing the build until they're cleaned up.
