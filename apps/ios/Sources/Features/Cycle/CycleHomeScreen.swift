@@ -300,7 +300,7 @@ struct CycleHomeScreen: View {
         guard let services else { return }
         do {
             let liveRecords = try services.cycleRecords.liveRecords()
-            let prediction = try services.predictions.latestPrediction()
+            let prediction = try services.currentPrediction()
             // A17/ADR-0010/D-24 (EPIC-39 CYCLE-12): gated the same way `CycleHistoryScreen.load()`
             // gates its own read — while the user-declared mode default (`.suppressed`) holds, this
             // screen never even queries the estimate table, let alone renders a section for it.
@@ -404,7 +404,11 @@ struct CycleHomeScreen: View {
     /// more spelled-out treatment appropriate to a detail screen rather than a summary card).
     @ViewBuilder
     private func predictionBody(_ prediction: CyclePrediction?) -> some View {
-        if let prediction {
+        if env.profile.cyclePredictionsPaused {
+            Text(env.s(CycleHistoryStrings.userPredictionsPaused))
+                .font(BadanFont.body)
+                .foregroundStyle(BadanColor.textSecondary)
+        } else if let prediction {
             if CyclePredictionPresentation.hasRange(prediction),
                let low = prediction.predictedNextStartLow,
                let center = prediction.predictedNextStartCenter,

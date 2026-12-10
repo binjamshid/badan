@@ -15,7 +15,7 @@ final class CycleModuleServicesTests: XCTestCase {
     override func setUpWithError() throws {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("badan-cycle-module-services-\(UUID().uuidString)", isDirectory: true)
-        env = AppEnvironment(database: try Database(directory: tempDir),
+        env = AppEnvironment(database: try Database(directory: tempDir, sensitiveKeyStore: InMemorySensitiveDatabaseKeyStore()),
                              clock: FixedClock(Date(timeIntervalSince1970: 1_800_000_000)))
     }
 
@@ -107,6 +107,50 @@ final class CycleModuleServicesTests: XCTestCase {
                        "a recompute always inserts a fresh prediction row (I2), never updates in place")
         XCTAssertEqual(try rowCount(env.database.sensitive, table: "cycle_phase_estimates"), 2,
                        "a recompute always inserts a fresh phase-estimate row (I2), never updates in place")
+    }
+
+    func testPauseLogResumePreservesHistoryButStopsLiveForecastAndPhase() throws {
+        env.update { $0.cycleModuleEnabled = true }
+        let services = CycleModuleServices(env: env)
+        let start = try insertSevenCycleFixture(services, day0: env.now())
+        try insertHRVWindow(asOf: start)
+        try services.refreshAll(asOf: start)
+        let baselineCount = try sensitiveBaselineCount()
+        XCTAssertGreaterThan(baselineCount, 0)
+        let previous = try XCTUnwrap(services.currentPrediction())
+        XCTAssertNotNil(try services.currentPhaseEstimate(asOf: start))
+
+        try services.setPredictionsPaused(true, asOf: start)
+        let newStart = start.addingTimeInterval(28 * 86_400)
+        try services.cycleRecords.insertRecord(cycleRecord(startAt: newStart))
+        try services.refreshAll(asOf: newStart)
+        XCTAssertEqual(try rowCount(env.database.sensitive, table: "cycle_records"), 8)
+        XCTAssertEqual(try rowCount(env.database.sensitive, table: "cycle_predictions"), 1)
+        XCTAssertEqual(try rowCount(env.database.sensitive, table: "cycle_phase_estimates"), 1)
+        XCTAssertNil(try services.currentPrediction())
+        XCTAssertNil(try services.currentPhaseEstimate(asOf: newStart))
+        XCTAssertEqual(try sensitiveBaselineCount(), baselineCount)
+        XCTAssertEqual(try services.predictions.latestPrediction()?.id, previous.id)
+
+        try services.setPredictionsPaused(false, asOf: newStart)
+        XCTAssertFalse(env.profile.cyclePredictionsPaused)
+        XCTAssertEqual(try rowCount(env.database.sensitive, table: "cycle_predictions"), 2)
+        XCTAssertEqual(try rowCount(env.database.sensitive, table: "cycle_phase_estimates"), 2)
+        let resumed = try XCTUnwrap(services.currentPrediction())
+        XCTAssertNotEqual(resumed.id, previous.id)
+        XCTAssertNotNil(try services.currentPhaseEstimate(asOf: newStart))
+        XCTAssertGreaterThan(try XCTUnwrap(resumed.predictedNextStartCenter), newStart)
+    }
+
+    func testFailedResumeRetainsPauseAndHidesPartiallyRefreshedForecast() throws {
+        let services = CycleModuleServices(env: env)
+        try services.setPredictionsPaused(true, asOf: env.now())
+        // A missing synthetic table makes the actual persistence seam fail after prediction.
+        try env.database.sensitive.execute("DROP TABLE cycle_phase_estimates;")
+        XCTAssertThrowsError(try services.setPredictionsPaused(false, asOf: env.now()))
+        XCTAssertTrue(env.profile.cyclePredictionsPaused)
+        XCTAssertNil(try services.currentPrediction())
+        XCTAssertNil(try services.currentPhaseEstimate(asOf: env.now()))
     }
 
     // MARK: - refreshAll: anomaly dedup by type

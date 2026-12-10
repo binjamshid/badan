@@ -111,7 +111,7 @@ final class BodyViewModel {
         // EPIC-39 CYCLE-06 integration: ad hoc sensitive-backed repositories, constructed ONLY
         // when the cycle module is enabled — mirrors `CycleModuleServices.init`'s own
         // construction pattern exactly (never `env.database.main`, per I7).
-        let cycleModuleEnabled = profileSnapshot.cycleModuleEnabled
+        let cycleModuleEnabled = profileSnapshot.cycleModuleEnabled && !profileSnapshot.cyclePredictionsPaused
         let inputs = BodyFetchInputs(
             registry: env.registry, derivation: env.derivation, measurements: env.measurements, now: now,
             cycleModuleEnabled: cycleModuleEnabled,
