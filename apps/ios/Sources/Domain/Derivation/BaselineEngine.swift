@@ -30,7 +30,7 @@ final class BaselineEngine {
     /// which also requires filling half the window (see `classifyTier`).
     static var minPointsForConfident: Int { BaselineSpec.defaultShared.minPoints }
 
-    private let derivation: DerivationRepository
+    let derivation: DerivationRepository
     private let measurements: MeasurementRepository
     private let registry: MetricRegistry
     private let clock: Clock
@@ -46,6 +46,11 @@ final class BaselineEngine {
         self.clock = clock
         self.deviceId = deviceId
         self.spec = spec
+    }
+
+    /// Conservative dependency horizon, sourced from the same per-metric contract as scoring.
+    var deletionLookaheadDays: Int {
+        registry.baselineEligible.map { spec.resolve($0.metricId).windowDays }.max() ?? 0
     }
 
     // MARK: - Single-metric baseline
@@ -72,12 +77,18 @@ final class BaselineEngine {
         // DST-safe) instead of raw `86_400`-second arithmetic.
         let (from, to) = Self.baselineWindow(asOf: asOf, windowDays: resolution.windowDays, tz: tz)
         let byDay = try latestPerDay(metricId: metricId, from: from, to: to)
-        guard !byDay.isEmpty else { return }
+        guard !byDay.isEmpty else {
+            try derivation.invalidateBaselines(metricId: metricId, context: context, at: clock.now())
+            return
+        }
 
         // Most recent `windowDays` distinct days, in day order.
         let days = byDay.keys.sorted().suffix(resolution.windowDays)
         let values = days.compactMap { byDay[$0]?.value }
-        guard let comp = Self.computeBaseline(values: values, resolution: resolution, spec: spec) else { return }
+        guard let comp = Self.computeBaseline(values: values, resolution: resolution, spec: spec) else {
+            try derivation.invalidateBaselines(metricId: metricId, context: context, at: clock.now())
+            return
+        }
 
         let unit = registry.definitionOrFallback(metricId).canonicalUnit
         let baseline = Baseline(
@@ -156,6 +167,12 @@ final class BaselineEngine {
         let from = DayAttribution.addingDays(-lookback, to: asOf, tz: tz)
         let inBedByDay = try latestPerDay(metricId: MetricID.timeInBed, from: from, to: asOf)
 
+        let supported = Set(asleepByDay.keys.filter { (inBedByDay[$0]?.value ?? 0) > 0 }.map { "day:" + $0 })
+        for period in try derivation.liveDerivedPeriods(metricId: MetricID.sleepEfficiency,
+            from: DayAttribution.dayPeriodKey(from, tz: tz), through: DayAttribution.dayPeriodKey(asOf, tz: tz))
+            where !supported.contains(period) {
+            try derivation.invalidateDerived(metricId: MetricID.sleepEfficiency, periodKey: period, at: clock.now())
+        }
         for day in asleepByDay.keys.sorted() {
             guard let asleep = asleepByDay[day], let inBed = inBedByDay[day], inBed.value > 0 else { continue }
             let efficiency = min(100, max(0, asleep.value / inBed.value * 100))

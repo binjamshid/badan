@@ -214,7 +214,7 @@ final class AppEnvironment {
     /// set it.
     private(set) var isSyncInFlight = false
 
-    init(database: Database, clock: Clock = SystemClock()) {
+    init(database: Database, clock: Clock = SystemClock(), historicalImportDefaults: UserDefaults = .standard) {
         // Measures the synchronous DB-open + repository-wiring cost on the pre-first-frame
         // critical path (PERF-001) — visible in Instruments' os_signpost track without any
         // functional change; a full async two-phase restructuring is a larger, riskier change
@@ -399,7 +399,7 @@ final class AppEnvironment {
         let connectedKey = Self.healthKitConnectedKey
         let scoreBackfillStore = ScoreBackfillRequestStore()
         self.scoreBackfillStore = scoreBackfillStore
-        let historicalImportStore = HistoricalImportRequestStore()
+        let historicalImportStore = HistoricalImportRequestStore(defaults: historicalImportDefaults)
         self.historicalImportStore = historicalImportStore
         let bridge = BackgroundIngestBridge(
             seedController: seedController,
@@ -1069,7 +1069,7 @@ final class AppEnvironment {
     private(set) var historicalImport: HistoricalImportProgress?
     private(set) var historicalImportOutcome: HistoricalImportOutcome?
     /// Set while a run is in flight; read by the walk between chunks.
-    private var historicalImportCancelled = false
+    private var historicalImportCancellation = HistoricalImportCancellation()
 
     var isHistoricalImportRunning: Bool {
         guard let phase = historicalImport?.phase else { return false }
@@ -1083,43 +1083,45 @@ final class AppEnvironment {
     /// (`BackgroundProcessingStep.historicalImportResume`) exists only to finish a walk that was
     /// interrupted by the app leaving the foreground, which is why the screen also offers an
     /// explicit Resume rather than promising a wake.
-    func startHistoricalImport(from: Date, to: Date) {
-        guard !isHistoricalImportRunning else { return }
-        historicalImportCancelled = false
+    @discardableResult
+    func startHistoricalImport(from: Date, to: Date, makeReader: (() -> HealthStorePort)? = nil) -> Task<HistoricalImportOutcome, Never>? {
+        guard !isHistoricalImportRunning else { return nil }
+        historicalImportCancellation = HistoricalImportCancellation()
         historicalImportOutcome = nil
         historicalImportStore.request(from: from, to: to)
-        runHistoricalImport()
+        return runHistoricalImport(makeReader: makeReader)
     }
 
     /// Resume an interrupted import from its persisted cursor. No-op when nothing is pending.
-    func resumeHistoricalImport() {
-        guard !isHistoricalImportRunning, historicalImportStore.resumePoint() != nil else { return }
-        historicalImportCancelled = false
+    @discardableResult
+    func resumeHistoricalImport(makeReader: (() -> HealthStorePort)? = nil) -> Task<HistoricalImportOutcome, Never>? {
+        guard !isHistoricalImportRunning, historicalImportStore.resumePoint() != nil else { return nil }
+        historicalImportCancellation = HistoricalImportCancellation()
         historicalImportOutcome = nil
-        runHistoricalImport()
+        return runHistoricalImport(makeReader: makeReader)
     }
 
     /// Ask the walk to stop after the current month. Everything already fetched is kept and still
     /// scored — see `HistoricalImportCoordinator.run`.
-    func cancelHistoricalImport() { historicalImportCancelled = true }
+    func cancelHistoricalImport() { historicalImportCancellation.cancel() }
 
     var hasResumableHistoricalImport: Bool { historicalImportStore.resumePoint() != nil }
 
-    private func runHistoricalImport() {
+    private func runHistoricalImport(makeReader: (() -> HealthStorePort)?) -> Task<HistoricalImportOutcome, Never> {
         historicalImport = HistoricalImportProgress(phase: .probing)
         let tz = TimeZone.current.identifier
         let coordinator = HistoricalImportCoordinator(
             pipeline: seedController.ingestionPipeline, derivation: derivationCoordinator,
             requests: historicalImportStore, tz: tz)
 
+        let cancellation = historicalImportCancellation
+        let reader = makeReader ?? { HistoricalHealthKitReader(tz: tz) }
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> HistoricalImportOutcome in
             coordinator.run(
-                makeReader: { HistoricalHealthKitReader(tz: tz) },
-                isCancelled: {
-                    // Read back on the main actor; the walk only checks between chunks, so the
-                    // hop is infrequent and never inside a write transaction.
-                    MainActor.assumeIsolated { self?.historicalImportCancelled ?? false }
-                },
+                makeReader: reader,
+                // The synchronous month walk runs off MainActor. A locked token lets it observe
+                // cancellation without asserting actor isolation or blocking on a UI-thread hop.
+                isCancelled: { cancellation.isCancelled },
                 progress: { snapshot in
                     Task { @MainActor [weak self] in self?.historicalImport = snapshot }
                 })
@@ -1131,6 +1133,7 @@ final class AppEnvironment {
             self.historicalImport = HistoricalImportProgress(phase: .done)
             self.bumpDataGeneration()
         }
+        return task
     }
 
     // MARK: - Medication reminders (NEW-02/UX-02)

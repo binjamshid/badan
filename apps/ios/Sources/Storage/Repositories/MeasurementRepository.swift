@@ -357,26 +357,45 @@ final class MeasurementRepository {
     /// NULL` in the WHERE clause), matching every other write in this repository.
     @discardableResult
     func softDelete(table: String, metricId: String?, externalId: String, sourceId: String?, updatedAt: Date) throws -> Bool {
-        var sql = "UPDATE \(table) SET deleted_at = ?, updated_at = ? WHERE external_id = ? AND deleted_at IS NULL"
-        var params: [SQLValue] = [.date(updatedAt), .date(updatedAt), .text(externalId)]
+        var predicate = "external_id = ? AND deleted_at IS NULL"
+        var identityParams: [SQLValue] = [.text(externalId)]
         if let metricId {
-            sql += " AND metric_id = ?"
-            params.append(.text(metricId))
+            predicate += " AND metric_id = ?"
+            identityParams.append(.text(metricId))
         }
         if let sourceId {
-            sql += " AND source_id = ?"
-            params.append(.text(sourceId))
+            predicate += " AND source_id = ?"
+            identityParams.append(.text(sourceId))
         }
-        sql += ";"
+        let sql = "UPDATE \(table) SET deleted_at = ?, updated_at = ? WHERE \(predicate);"
+        let params: [SQLValue] = [.date(updatedAt), .date(updatedAt)] + identityParams
         // With a `metricId` this could route to one file, but it deliberately does not: a deletion
         // signal that DOES carry a metric id is not more trustworthy about placement than the row
         // itself, and running both is already the correct behavior for the `metricId == nil` case
         // (`HKDeletedObject` exposes only a UUID). One code path for both shapes beats two.
-        var deleted = false
-        for connection in connections(forTable: table) {
-            if try connection.run(sql, params) > 0 { deleted = true }
+        return try transaction {
+            var deleted = false
+            for connection in connections(forTable: table) {
+                let columns = table == "sessions" ? "start_at, tz_id, local_night" : "start_at, tz_id"
+                let rows = try connection.query("SELECT \(columns) FROM \(table) WHERE \(predicate);", identityParams)
+                if try connection.run(sql, params) > 0 { deleted = true }
+                // Only main-store measurements feed these scores. Sensitive rows never need to
+                // place their day keys into the nonsensitive orchestration queue.
+                if connection === db {
+                    let days = Set(rows.map { row in
+                        row.string("local_night") ?? DayAttribution.localDayKey(row.requireDate("start_at"),
+                                                                               tz: row.requireString("tz_id"))
+                    })
+                    for day in days {
+                        try db.run("""
+                            INSERT INTO derivation_dirty_days(day_key, updated_at) VALUES (?, ?)
+                            ON CONFLICT(day_key) DO UPDATE SET updated_at = MAX(derivation_dirty_days.updated_at + 1, excluded.updated_at);
+                            """, [.text(day), .date(updatedAt)])
+                    }
+                }
+            }
+            return deleted
         }
-        return deleted
     }
 
     /// The measurement-chain rows tombstoned since `watermark` — for a delta export's `deletions[]`

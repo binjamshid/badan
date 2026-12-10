@@ -76,6 +76,11 @@ final class StressEngine {
     /// plus a semver bump; rows already written keep their old id under I2).
     var algorithm: AlgorithmVersion { spec.algorithm }
 
+    /// The extra day covers sleep sessions beginning before the waking-density window.
+    var deletionLookaheadDays: Int {
+        max(spec.params.densityWindowDays, max(spec.params.referenceWindowDays, spec.params.trendWindowDays)) + 1
+    }
+
     /// Whether this build computes the dense-density intraday index. **False, and stated in code.**
     /// The `.dense` surface state exists so the shape is fixed and the read model is honest about what
     /// it is holding; the intraday index itself is Phase-4 work behind vendor ingestion. A surface
@@ -98,8 +103,8 @@ final class StressEngine {
 
     /// Evaluate the day and, when the gate allows a trend, APPEND it as a `stress.day_trend`
     /// `DerivedValue`. Returns the same surface `evaluate` would, so a caller gets the decision and
-    /// the persistence in one pass. A hidden day writes nothing at all — an absence is not stored as
-    /// a zero, a null row, or a "no data" sentinel; it is simply absent, and the surface explains it.
+    /// the persistence in one pass. A hidden day withdraws any previously live result, retaining
+    /// its audit history. Absence is never represented by a zero or a fabricated score.
     ///
     /// A repeat call over unchanged data is skipped by the value+version guard, so a debounced burst
     /// of ingests does not grow the append-only table; a changed value, or a bumped algorithm
@@ -113,6 +118,9 @@ final class StressEngine {
             let dayStart = DayAttribution.startOfDay(asOf, tz: tz)
             try persist(trend: trend,
                         context: try contextAnnotations(dayStart, DayAttribution.addingDays(1, to: dayStart, tz: tz)))
+        } else {
+            try derivation.invalidateDerived(metricId: MetricID.stressDayTrend,
+                                             periodKey: DayAttribution.dayPeriodKey(asOf, tz: tz), at: clock.now())
         }
         return surface
     }

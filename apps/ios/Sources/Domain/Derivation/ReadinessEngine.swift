@@ -104,7 +104,11 @@ final class ReadinessEngine {
         let dayKey = DayAttribution.localDayKey(asOf, tz: tz)
 
         let samples = try resolveInputs(dayKey: dayKey, asOf: asOf, tz: tz)
-        guard let computation = Self.composite(present: samples, params: spec.params) else { return nil }
+        guard let computation = Self.composite(present: samples, params: spec.params) else {
+            try derivation.invalidateDerived(metricId: MetricID.readinessScore,
+                                             periodKey: "day:" + dayKey, at: clock.now())
+            return nil
+        }
         // The declared context for the day being scored. Resolved AFTER the composite, and kept
         // beside it rather than inside it: `ReadinessComputation` is the pure, golden-tested output
         // and a context must not be able to reach into it. See `persist` for what it is allowed to
