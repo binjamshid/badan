@@ -194,9 +194,10 @@ dependencies {
     // Storage. D-39 substitutes `net.zetetic:sqlcipher-android` for the archived
     // `net.zetetic:android-database-sqlcipher` that ADR-0010 §A16 names — scoped to
     // badan_sensitive.db only, with the key Android-Keystore-derived and never user-typed.
-    // security-crypto is what derives/wraps that key. See the ndk { abiFilters } block above for
+    // The platform Android Keystore wraps a random 256-bit DB key. See ndk { abiFilters } for
     // the native-payload trade-off this dependency forces.
     implementation(libs.sqlcipher.android)
+    implementation("androidx.sqlite:sqlite:2.6.2") // SQLCipher's SupportSQLiteDatabase API
     implementation(libs.androidx.security.crypto)
 
     // OCR for the lab notebook. IMPORTANT, and not a detail to discover later: ML Kit Text
