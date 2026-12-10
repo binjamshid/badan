@@ -17,7 +17,8 @@ bundles and proves three things a healthy chain must satisfy:
 
 A "bundle" here is any *.json file in the folder whose top-level object carries a `manifest`
 object with an `export_id` (BADAN's JSON export shape). Files that don't match are ignored, so a
-folder that also holds README/manifest-index files is fine.
+folder that also holds README/manifest-index files is fine. Malformed JSON or unreadable files
+are errors: their bundle identity cannot be safely established.
 
 The chain link is deliberately the sha of the *bundle file on disk*, not of the embedded manifest
 object (which cannot contain its own hash). That is exactly what a consumer can recompute, so this
@@ -28,7 +29,9 @@ Usage:
 
 Exit code 0 when the chain verifies, 1 when it does not (or on a usage error). `--json` prints a
 machine-readable result instead of human text; either way a failure lists every problem found, not
-just the first.
+just the first. A single missing predecessor at the beginning is allowed as a mid-history
+window; verification does not prove that exports outside this folder exist or validate all
+health-record fields against the export schema.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -54,7 +58,8 @@ def _instant(value: str | None) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value)
+        instant = datetime.fromisoformat(value)
+        return instant if instant.tzinfo is not None and instant.utcoffset() is not None else None
     except ValueError:
         return None
 
@@ -80,35 +85,42 @@ class Result:
     count: int = 0
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    h.update(path.read_bytes())
-    return h.hexdigest()
-
-
 def _load_bundle(path: Path) -> Bundle | None:
-    """Parse one file as a BADAN JSON bundle, or return None if it isn't one.
+    """Read once so the parsed manifest and digest describe the same bytes.
 
-    A parse error on a *.json that looks like a bundle is reported by the caller as a hard error;
-    a file that simply isn't a bundle (no `manifest.export_id`) is silently skipped.
+    Non-bundle JSON is ignored; malformed or unreadable JSON fails closed because we
+    cannot determine whether a missing export was hidden by the parsing failure.
     """
     try:
-        doc = json.loads(path.read_bytes())
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return None
+        payload = path.read_bytes()
+        doc = json.loads(payload)
+    except OSError as exc:
+        raise ValueError(f"{path.name}: cannot read JSON file ({type(exc).__name__})") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{path.name}: invalid JSON; cannot establish bundle identity") from exc
     if not isinstance(doc, dict):
         return None
     manifest = doc.get("manifest")
     if not isinstance(manifest, dict) or "export_id" not in manifest:
         return None
+    export_id = manifest["export_id"]
+    if not isinstance(export_id, str) or not export_id.strip():
+        raise ValueError(f"{path.name}: export_id must be a non-empty string")
+    is_delta = manifest.get("is_delta", False)
+    if not isinstance(is_delta, bool):
+        raise ValueError(f"{path.name}: is_delta must be a boolean")
+    previous = manifest.get("previous_manifest_sha")
+    if previous is not None and (not isinstance(previous, str) or
+                                 re.fullmatch(r"[0-9a-f]{64}", previous) is None):
+        raise ValueError(f"{path.name}: previous_manifest_sha must be null or a lowercase SHA-256 digest")
     return Bundle(
         path=path,
-        sha256=_sha256_file(path),
-        export_id=str(manifest.get("export_id")),
-        is_delta=bool(manifest.get("is_delta", False)),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        export_id=export_id,
+        is_delta=is_delta,
         cursor_before=manifest.get("cursor_before"),
         cursor_after=manifest.get("cursor_after"),
-        previous_manifest_sha=manifest.get("previous_manifest_sha"),
+        previous_manifest_sha=previous,
         generated_at=manifest.get("generated_at"),
     )
 
@@ -117,13 +129,36 @@ def verify_folder(folder: Path) -> Result:
     if not folder.is_dir():
         return Result(ok=False, errors=[f"not a directory: {folder}"])
 
-    bundles = [b for b in (_load_bundle(p) for p in sorted(folder.glob("*.json"))) if b is not None]
-    if not bundles:
-        return Result(ok=False, errors=[f"no JSON export bundles found in {folder}"])
-
     errors: list[str] = []
+    bundles: list[Bundle] = []
+    try:
+        paths = sorted(folder.glob("*.json"))
+    except OSError as exc:
+        return Result(ok=False, errors=[f"cannot list JSON files ({type(exc).__name__})"])
+    for path in paths:
+        try:
+            bundle = _load_bundle(path)
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        if bundle is not None:
+            bundles.append(bundle)
+    if not bundles:
+        return Result(ok=False, errors=errors + [f"no JSON export bundles found in {folder}"])
+
+    by_export_id: dict[str, Bundle] = {}
     by_sha: dict[str, Bundle] = {}
     for b in bundles:
+        if b.export_id in by_export_id:
+            errors.append(f"duplicate export_id in {b.path.name} and {by_export_id[b.export_id].path.name}")
+        by_export_id[b.export_id] = b
+        for field_name in ("cursor_before", "cursor_after", "generated_at"):
+            raw = getattr(b, field_name)
+            if raw is not None and _instant(raw) is None:
+                errors.append(f"{b.path.name}: {field_name} must be an ISO-8601 timestamp with an explicit timezone")
+        before, after = _instant(b.cursor_before), _instant(b.cursor_after)
+        if before is not None and after is not None and after < before:
+            errors.append(f"{b.path.name}: cursor_after is before cursor_before — the cursor moved backwards")
         if b.sha256 in by_sha:
             # Two byte-identical bundles: the chain can't be a line if a node has two identities.
             errors.append(
@@ -194,13 +229,6 @@ def verify_folder(folder: Path) -> Result:
                 f"{child.path.name}: previous_manifest_sha {child.previous_manifest_sha} "
                 f"does not equal sha256({parent.path.name}) = {parent.sha256}"
             )
-        # A watermark that is present but unparseable is a defect in its own right: every later
-        # check would silently skip it and the run would pass on a file nobody can interpret.
-        for bundle, field_name, raw in ((parent, "cursor_after", parent.cursor_after),
-                                        (child, "cursor_before", child.cursor_before),
-                                        (child, "cursor_after", child.cursor_after)):
-            if raw is not None and _instant(raw) is None:
-                errors.append(f"{bundle.path.name}: {field_name} {raw!r} is not an ISO-8601 timestamp")
         parent_after = _instant(parent.cursor_after)
         child_before = _instant(child.cursor_before)
         child_after = _instant(child.cursor_after)
