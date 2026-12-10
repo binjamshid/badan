@@ -66,7 +66,7 @@ class SeedController(
     private val derivationCoordinator: DerivationCoordinator? = null,
 ) {
     fun seedIfNeeded(nowMillis: Long) {
-        if (catalog.sources().isNotEmpty()) return
+        if (catalog.sources().isNotEmpty() || prefs.getBoolean(REAL_DATA_MODE_KEY, false)) return
         seed(nowMillis)
     }
 
@@ -85,7 +85,7 @@ class SeedController(
         // Set FIRST, so a crash midway through a long seed still leaves the banner on: the
         // failure mode to avoid is unlabelled fabricated data, and a partial seed is still
         // fabricated data.
-        prefs.edit().putBoolean(DEMO_SEED_ACTIVE_KEY, true).apply()
+        prefs.edit().putBoolean(DEMO_SEED_ACTIVE_KEY, true).putBoolean(REAL_DATA_MODE_KEY, false).apply()
         seedInternal(nowMillis)
     }
 
@@ -277,6 +277,8 @@ class SeedController(
          * [markStartEmpty]. Mirrors iOS's `demoSeedActiveKey`.
          */
         const val DEMO_SEED_ACTIVE_KEY = "badan.demoSeedActive"
+        /** A real-data reset/read can legitimately leave the store empty; bootstrap must not seed it. */
+        const val REAL_DATA_MODE_KEY = "badan.realDataMode"
 
         /**
          * The "Start empty" onboarding fork: throw away whatever bootstrap already seeded before

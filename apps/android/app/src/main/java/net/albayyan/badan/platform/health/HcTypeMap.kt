@@ -158,7 +158,7 @@ object HcTypeMap {
             Shape.SAMPLE, Aggregation.LATEST, Family.VITALS),
         Entry("RestingHeartRateRecord", RestingHeartRateRecord::class, MetricId.restingHeartRate, "bpm",
             Shape.INTERVAL, Aggregation.LATEST, Family.VITALS),
-        Entry("HeartRateVariabilityRmssdRecord", HeartRateVariabilityRmssdRecord::class, MetricId.hrv, "ms",
+        Entry("HeartRateVariabilityRmssdRecord", HeartRateVariabilityRmssdRecord::class, MetricId.hrvRmssd, "ms",
             Shape.INTERVAL, Aggregation.LATEST, Family.VITALS),
         Entry("RespiratoryRateRecord", RespiratoryRateRecord::class, MetricId.respiratoryRate, "breaths/min",
             Shape.INTERVAL, Aggregation.LATEST, Family.VITALS),

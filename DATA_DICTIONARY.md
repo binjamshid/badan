@@ -566,7 +566,7 @@ Embedded on the row itself, never a join (I1/D-3). A record without provenance i
 
 ## 4. Metrics
 
-75 metrics across 16 families, from
+76 metrics across 16 families, from
 `packages/metric-ontology/registry.json`. `metric_id` is the language-stable join key in
 every export; `canonical_unit` is what `canonical_value` is always expressed in,
 regardless of the unit profile applied to the `value` column. Both display names are
@@ -624,6 +624,7 @@ consumer holding an Arabic export needs the Arabic column to map back to a metri
 | `heart.hr` | `bpm` | `bpm` | rawSample | Heart rate | معدل ضربات القلب | normal |
 | `heart.hrr_1min` | `bpm` | `bpm` | derived | Heart rate recovery (1 min) | تعافي النبض بعد دقيقة | normal |
 | `heart.hrv` | `ms` | `ms` | derived | Heart rate variability | تغيّر معدل ضربات القلب | normal |
+| `heart.hrv.rmssd` | `ms` | `ms` | intervalAggregate | Heart rate variability (RMSSD) | تغيّر معدل ضربات القلب (RMSSD) | normal |
 | `heart.rhr` | `bpm` | `bpm` | derived | Resting heart rate | معدل ضربات القلب أثناء الراحة | normal |
 | `heart.vo2max` | `mL/kg/min` | `mL/kg/min` | derived | VO2 max | الحد الأقصى لاستهلاك الأكسجين | normal |
 

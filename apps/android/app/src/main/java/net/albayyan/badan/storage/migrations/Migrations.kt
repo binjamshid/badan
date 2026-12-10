@@ -47,6 +47,7 @@ object Migrations {
         FertileWindowMigration,             // B2-7 — sensitive 7
         PregnancyMigration,                 // B2-7 — sensitive 8
         SensitiveMeasurementChainMigration, // B2-7 — sensitive 9
+        BaselineInvalidationMigration,       // audit remediation — main 13 (Android-only)
     )
 
     /** Every `badan.db` migration from every provider, ascending by version. */

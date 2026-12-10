@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.changes.UpsertionChange
+import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.DistanceRecord
@@ -139,17 +140,22 @@ class HealthConnectAdapter(
     private var pendingRoutes: List<RouteDto> = emptyList()
 
     /**
-     * Deletions reported by the changes feed since the last read, counted but deliberately not
-     * acted on.
-     *
-     * Android has no deletion path today — `MeasurementRepository` cannot soft-delete by upstream
-     * id, and building that is iOS's BUG-10 work, unbuilt on this platform. Under the previous
-     * full-window re-read a deleted record also left its BADAN row behind, so nothing regresses
-     * here; what changes is that the gap is now *countable* instead of invisible. Surfaced for
-     * diagnostics so "why is a workout I deleted in Samsung Health still in BADAN" has an answer
-     * that is not a shrug.
+     * Deletions reported by the completed changes feed. IDs cross the ingestion boundary and
+     * become tombstones in the same transaction as their cursor; the count is diagnostics only.
      */
     private val deletionCount = AtomicInteger(0)
+    private val pendingDeletions = java.util.Collections.synchronizedList(mutableListOf<HealthRecordDeletion>())
+
+    override fun beginReadBatch() {
+        pendingTokens.clear()
+        pendingDeletions.clear()
+        pendingRoutes = emptyList()
+        readWindows.clear()
+    }
+
+    override fun readDeletions(): List<HealthRecordDeletion> = synchronized(pendingDeletions) {
+        pendingDeletions.toList().also { pendingDeletions.clear() }
+    }
 
     val observedDeletionCount: Int get() = deletionCount.get()
 
@@ -277,7 +283,7 @@ class HealthConnectAdapter(
     }
 
     /** Permissions granted so far (empty if HC unavailable). Denial is first-class state, not error. */
-    suspend fun grantedPermissions(): Set<String> =
+    override suspend fun grantedPermissions(): Set<String> =
         client?.permissionController?.getGrantedPermissions() ?: emptySet()
 
     suspend fun hasAllPermissions(): Boolean = grantedPermissions().containsAll(permissions)
@@ -373,7 +379,7 @@ class HealthConnectAdapter(
         val snapshot = pendingTokens.toMap()
         pendingTokens.clear()
         for ((platformType, token) in snapshot) {
-            runCatching { repo.setToken(anchorStore, platformType, token, now) }
+            repo.setToken(anchorStore, platformType, token, now)
         }
     }
 
@@ -385,11 +391,9 @@ class HealthConnectAdapter(
      * Read one record type, either incrementally (changes token) or as a full windowed read, and
      * fold each page into DTOs as it arrives.
      *
-     * [emit] is called once per record and the raw page is released immediately afterwards. That
-     * is the whole OOM story for the plan's 100k-record acceptance criterion: peak memory is one
-     * page of records (Health Connect's own page size) plus the accumulated DTOs, not the entire
-     * result set of `Record` objects *and* the DTOs derived from them. The previous
-     * `readAll(...).map { }` shape held both at once.
+     * Full history reads release each raw page after mapping. Changes reads retain only the final
+     * mutation per upstream identity until every page succeeds; this prevents a partial feed or a
+     * later deletion from producing an incorrect live row or advancing the cursor prematurely.
      */
     private suspend fun <T : Record> readType(
         entry: HcTypeMap.Entry,
@@ -398,19 +402,24 @@ class HealthConnectAdapter(
         emit: (T) -> Unit,
     ) {
         val c = client ?: return
-        val token = anchors?.let { runCatching { it.token(anchorStore, entry.platformType) }.getOrNull() }
+        if (entry.readPermission !in c.permissionController.getGrantedPermissions()) return
+        val token = anchors?.token(anchorStore, entry.platformType)
 
         if (token != null) {
-            val consumed = readIncremental(c, entry, recordType, range, token, emit)
-            if (consumed) {
+            val consumed = readIncremental(c, entry, recordType, token, emit)
+            if (consumed == IncrementalReadResult.COMPLETE) {
                 recordWindow(entry, range, incremental = true)
                 return
             }
-            // Token expired or the changes feed failed: drop the dead cursor so the next sync
-            // does not pay a round trip to rediscover that, then fall through to a full re-read.
+            if (consumed == IncrementalReadResult.FAILED) {
+                // A transient feed error must replay the old token, never replace it with a
+                // fresh cursor after a bounded reread that could skip historical changes.
+                throw IllegalStateException("Health Connect changes read did not finish")
+            }
+            // Token expired: drop the dead cursor and recover the accessible history window.
             // Safe by construction — every write below is idempotent by (metric, external, source),
             // so the cost of losing a cursor is time, never correctness.
-            anchors?.let { runCatching { it.clearAnchor(anchorStore, entry.platformType) } }
+            anchors?.clearAnchor(anchorStore, entry.platformType)
         }
 
         // Full windowed read. The fresh token is requested BEFORE the read, not after: a record
@@ -431,16 +440,19 @@ class HealthConnectAdapter(
         // the query errors, so a failed read replays. Revert this and Android loses data silently
         // again, with a truthful-looking coverage claim to say it did not.
         val freshToken = requestFreshToken(c, entry)
-        WindowedTypeRead<T>(
+        // A missing/expired cursor needs recovery history, not the worker's cheap catch-up range.
+        val recoveryRange = HealthDateRange(
+            minOf(range.start, range.end - HcTypeMap.defaultHistoryWindowDays * MILLIS_PER_DAY), range.end)
+        val complete = WindowedTypeRead<T>(
             fetchPage = { pageToken ->
-                readPageWithRetry(c, recordType, range, pageToken)
+                readPageWithRetry(c, recordType, recoveryRange, pageToken)
                     ?.let { HealthPage(it.records, it.pageToken) }
             },
             emit = emit,
             stageToken = { pendingTokens[entry.platformType] = it },
             claimCoverage = { covered ->
                 if (covered) {
-                    recordWindow(entry, range, incremental = false)
+                    recordWindow(entry, recoveryRange, incremental = false)
                 } else {
                     // Not merely "don't add a claim" — actively drop one made earlier. [readWindows]
                     // outlives a single run (the adapter is process-scoped and `AppEnvironment`
@@ -451,11 +463,12 @@ class HealthConnectAdapter(
                 }
             },
         ).run(freshToken)
+        if (!complete) throw IllegalStateException("Health Connect history read did not finish")
     }
 
     /**
-     * Drain the changes feed for one type. Returns true when the feed was consumed successfully,
-     * false when the caller must fall back to a full windowed re-read.
+     * Drain the complete global changes feed for one type. Transient failure preserves the old
+     * cursor; only explicit expiry selects a full history recovery.
      *
      * Health Connect expires a changes token after roughly 30 days of not being used, and also
      * invalidates it when the user revokes and re-grants a permission — neither is an error
@@ -467,45 +480,33 @@ class HealthConnectAdapter(
         c: HealthConnectClient,
         entry: HcTypeMap.Entry,
         recordType: KClass<T>,
-        range: HealthDateRange,
         token: String,
         emit: (T) -> Unit,
-    ): Boolean {
-        var cursor = token
-        var deletions = 0
-        // Buffered rather than emitted as we go: a mid-feed expiry means the caller re-reads the
-        // whole window, and records already emitted would then be handed to the pipeline twice.
-        // Idempotent upserts make that harmless but not free, and a doubled `IngestSummary` would
-        // misreport what actually happened.
-        val collected = ArrayList<T>()
-        while (true) {
-            val response = runCatching { c.getChanges(cursor) }.getOrNull() ?: return false
-            if (response.changesTokenExpired) return false
-            for (change in response.changes) {
-                when (change) {
-                    is UpsertionChange -> {
-                        val record = change.record
-                        if (!recordType.isInstance(record)) continue
-                        @Suppress("UNCHECKED_CAST")
-                        val typed = record as T
-                        // The changes feed is not range-scoped — it reports everything that moved,
-                        // including a record outside the caller's window (another app backfilling
-                        // last year, say). Filtered to the requested range so an incremental sync
-                        // and a full re-read of the same range produce the same rows; without this
-                        // the two paths would disagree and no fixture could pin either down.
-                        if (!inRange(typed, range)) continue
-                        collected.add(typed)
+    ): IncrementalReadResult {
+        return IncrementalTypeRead<T>(
+            fetchPage = { cursor ->
+                val response = runCatching { c.getChanges(cursor) }.getOrNull()
+                    ?: return@IncrementalTypeRead null
+                val changes = response.changes.mapNotNull { change ->
+                    when (change) {
+                        is UpsertionChange -> if (recordType.isInstance(change.record)) {
+                            @Suppress("UNCHECKED_CAST")
+                            IncrementalChange.Upsert(change.record.metadata.id, change.record as T)
+                        } else null
+                        is DeletionChange -> IncrementalChange.Delete(change.recordId)
+                        else -> null
                     }
-                    else -> deletions += 1
                 }
-            }
-            cursor = response.nextChangesToken
-            if (!response.hasMore) break
-        }
-        collected.forEach(emit)
-        deletionCount.addAndGet(deletions)
-        pendingTokens[entry.platformType] = cursor
-        return true
+                IncrementalPage(changes, response.nextChangesToken,
+                    response.hasMore, response.changesTokenExpired)
+            },
+            emit = emit,
+            emitDeletion = { id ->
+                pendingDeletions.add(HealthRecordDeletion(id, entry.metricId, entry.shape))
+                deletionCount.incrementAndGet()
+            },
+            stageToken = { pendingTokens[entry.platformType] = it },
+        ).run(token)
     }
 
     /**
@@ -575,32 +576,6 @@ class HealthConnectAdapter(
             end = range.end,
             incremental = incremental,
         )
-    }
-
-    private fun inRange(record: Record, range: HealthDateRange): Boolean {
-        val t = recordStart(record) ?: return true
-        return t in range.start..range.end
-    }
-
-    /** Start instant of a record, whichever of the two Health Connect record shapes it is. */
-    private fun recordStart(record: Record): Long? = when (record) {
-        is StepsRecord -> record.startTime.toEpochMilli()
-        is ActiveCaloriesBurnedRecord -> record.startTime.toEpochMilli()
-        is DistanceRecord -> record.startTime.toEpochMilli()
-        is FloorsClimbedRecord -> record.startTime.toEpochMilli()
-        is HeartRateRecord -> record.startTime.toEpochMilli()
-        is SkinTemperatureRecord -> record.startTime.toEpochMilli()
-        is SleepSessionRecord -> record.startTime.toEpochMilli()
-        is ExerciseSessionRecord -> record.startTime.toEpochMilli()
-        is RestingHeartRateRecord -> record.time.toEpochMilli()
-        is HeartRateVariabilityRmssdRecord -> record.time.toEpochMilli()
-        is RespiratoryRateRecord -> record.time.toEpochMilli()
-        is OxygenSaturationRecord -> record.time.toEpochMilli()
-        is WeightRecord -> record.time.toEpochMilli()
-        is BodyFatRecord -> record.time.toEpochMilli()
-        is LeanBodyMassRecord -> record.time.toEpochMilli()
-        is Vo2MaxRecord -> record.time.toEpochMilli()
-        else -> null
     }
 
     // MARK: - Mappers

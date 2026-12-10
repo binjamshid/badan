@@ -211,6 +211,20 @@ class NotificationDeliveryRepository(private val db: SqliteConnection) {
         )
     }
 
+    fun scheduledForClass(cls: NotificationClass): List<NotificationDelivery> =
+        db.query("SELECT * FROM notification_deliveries WHERE notification_class = ? AND outcome = 'scheduled' AND deleted_at IS NULL;", listOf(cls.code)).map { read(it) }
+
+    fun reservation(cls: NotificationClass, id: String?, fireAt: Long?, now: Long): NotificationDelivery? {
+        val predicate = when {
+            id != null -> "id = ?"
+            fireAt != null -> "scheduled_for = ?"
+            else -> "scheduled_for <= ? AND outcome = 'scheduled'"
+        }
+        val value: Any = id ?: fireAt ?: now
+        return db.query("SELECT * FROM notification_deliveries WHERE notification_class = ? AND $predicate AND deleted_at IS NULL ORDER BY scheduled_for ASC LIMIT 1;",
+            listOf(cls.code, value)).firstOrNull()?.let { read(it) }
+    }
+
     // MARK: - Reads (the budget count)
 
     /**
