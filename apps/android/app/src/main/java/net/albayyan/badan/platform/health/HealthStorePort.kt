@@ -175,7 +175,19 @@ data class SessionDto(
     val qualityFlags: List<QualityFlag> = emptyList(),
 )
 
+/** Upstream UUID deletion; series children use `<UUID>#<timestamp>` identities. */
+data class HealthRecordDeletion(
+    val externalId: String,
+    val metricId: String? = null,
+    val shape: HcTypeMap.Shape,
+)
+
 interface HealthStorePort {
+    /** Begin a fresh read batch; failed transactions must not reuse staged state. */
+    fun beginReadBatch() {}
+    fun readDeletions(): List<HealthRecordDeletion> = emptyList()
+
+    suspend fun grantedPermissions(): Set<String> = emptySet()
     fun availability(): HealthAvailability
     fun sourceDescriptors(): List<SourceDescriptor>
     fun readSamples(range: HealthDateRange): List<SampleDto>

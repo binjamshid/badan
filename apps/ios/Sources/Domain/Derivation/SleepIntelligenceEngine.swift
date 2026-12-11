@@ -422,14 +422,17 @@ final class SleepIntelligenceEngine {
     /// for every night in that window, with the earliest few honestly under-warmed on debt (a
     /// rolling recent measure is bounded by construction — that is the nature of the quantity, not a
     /// defect).
-    func recompute(asOf: Date, tz: String = TimeZone.current.identifier, context: String = "default") throws {
+    /// Includes the padded gather day and the prior-day effort/nap edge.
+    var deletionLookaheadDays: Int { spec.debtLookbackDays + spec.consistencyWindowDays + 2 }
+
+    func recompute(asOf: Date, tz: String = TimeZone.current.identifier, context: String = "default",
+                   outputFrom: Date? = nil) throws {
         guard spec.isLoaded else { return }
 
         let gatherDays = spec.debtLookbackDays + spec.consistencyWindowDays
         let dayStart = DayAttribution.startOfDay(asOf, tz: tz)
         let from = DayAttribution.addingDays(-(gatherDays + 1), to: dayStart, tz: tz)
         let sleepSessions = try measurements.sessions(from: from, to: asOf).filter { $0.kind.isSleep }
-        guard !sleepSessions.isEmpty else { return }
 
         let stagesById = try measurements.stages(sessionIds: sleepSessions.map(\.id))
         let inputs: [SleepSessionInput] = sleepSessions.map { s in
@@ -448,6 +451,21 @@ final class SleepIntelligenceEngine {
         }
 
         let assembly = Self.assembleNights(inputs)
+        // A fully deleted night emits no new score. Withdraw all its live revisions within this
+        // recompute window before sibling engines read them; retain the append-only audit rows.
+        let outputStart = max(from, outputFrom ?? from)
+        let presentPeriods = Set(assembly.nights.map { "day:" + $0.localNight })
+        let outputMetrics = [MetricID.sleepNeed, MetricID.sleepPerformance, MetricID.sleepDebt,
+                             MetricID.sleepConsistency, MetricID.sleepDisturbances, MetricID.sleepScore]
+        try derivation.transaction {
+            for metricId in outputMetrics {
+                for period in try derivation.liveDerivedPeriods(metricId: metricId,
+                    from: DayAttribution.dayPeriodKey(outputStart, tz: tz),
+                    through: DayAttribution.dayPeriodKey(asOf, tz: tz)) where !presentPeriods.contains(period) {
+                    try derivation.invalidateDerived(metricId: metricId, periodKey: period, at: clock.now())
+                }
+            }
+        }
         guard !assembly.nights.isEmpty else { return }
 
         let baseline = try derivation.latestBaseline(metricId: MetricID.timeAsleep)
@@ -462,7 +480,8 @@ final class SleepIntelligenceEngine {
         for night in assembly.nights {
             let priorKey = Self.previousDayKey(night.localNight)
             if effortByDayKey[priorKey] == nil,
-               let dv = try derivation.latestDerived(metricId: Self.effortDay, periodKey: "day:" + priorKey) {
+               let dv = try derivation.latestDerived(metricId: Self.effortDay, periodKey: "day:" + priorKey),
+               dv.unit == "score_0_100", dv.value.isFinite {
                 effortByDayKey[priorKey] = dv.value
                 effortById[priorKey] = dv
             }
@@ -472,7 +491,7 @@ final class SleepIntelligenceEngine {
                                 effortByDayKey: effortByDayKey, spec: spec)
 
         try derivation.transaction {
-            for s in scores {
+            for s in scores where "day:" + s.localNight >= DayAttribution.dayPeriodKey(outputStart, tz: tz) {
                 // One resolve per night, over the local day the night is attributed to — the same
                 // day-attribution rule every other reader of these rows uses. A status the user
                 // declared for the previous day annotates that day's night, not this one's.
@@ -493,6 +512,18 @@ final class SleepIntelligenceEngine {
                              effortById: [String: DerivedValue],
                              context: ContextAnnotation = .none) throws {
         let priorKey = Self.previousDayKey(s.localNight)
+        let periodKey = "day:" + s.localNight
+        let unavailable: [(String, Bool)] = [
+            (MetricID.sleepNeed, s.need == nil || baseline == nil),
+            (MetricID.sleepPerformance, s.performance == nil || baseline == nil),
+            (MetricID.sleepDebt, s.debtSeconds == nil || baseline == nil),
+            (MetricID.sleepConsistency, s.consistency == nil),
+            (MetricID.sleepDisturbances, s.disturbanceCount == nil),
+            (MetricID.sleepScore, s.score == nil)
+        ]
+        for (metricId, missing) in unavailable where missing {
+            try derivation.invalidateDerived(metricId: metricId, periodKey: periodKey, at: clock.now())
+        }
 
         var needId: String?
         if let need = s.need, let baseline {

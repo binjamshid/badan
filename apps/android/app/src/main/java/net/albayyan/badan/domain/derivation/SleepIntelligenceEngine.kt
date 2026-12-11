@@ -354,7 +354,9 @@ class SleepIntelligenceEngine(
         for (night in assembly.nights) {
             val priorKey = previousDayKey(night.localNight)
             if (!effortByDayKey.containsKey(priorKey)) {
-                derivation.latestDerived(EFFORT_DAY, "day:$priorKey")?.let {
+                derivation.latestDerived(EFFORT_DAY, "day:$priorKey")?.takeIf {
+                    it.unit == "score_0_100" && it.value.isFinite()
+                }?.let {
                     effortByDayKey[priorKey] = it.value
                     effortById[priorKey] = it
                 }

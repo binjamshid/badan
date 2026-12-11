@@ -5,6 +5,8 @@ import net.albayyan.badan.domain.IngestionPath
 import net.albayyan.badan.storage.migrations.MigrationRunner
 import net.albayyan.badan.storage.migrations.Migrations
 import net.albayyan.badan.storage.sqlite.SqliteConnection
+import net.albayyan.badan.storage.sqlite.SensitiveDatabaseStore
+import net.albayyan.badan.storage.sqlite.SensitiveDatabaseAccess
 import java.io.File
 
 /** A forward-only, numbered migration (mirror of iOS). */
@@ -16,7 +18,8 @@ data class Migration(val version: Int, val statements: List<String>)
  * connection **object identity is preserved** across purge/reset (close handle → delete files →
  * reopen) so repositories holding a reference keep working.
  */
-class Database(val directory: File) {
+class Database internal constructor(val directory: File, private val sensitiveStore: SensitiveDatabaseAccess) {
+    constructor(directory: File) : this(directory, SensitiveDatabaseStore(directory))
     val main: SqliteConnection
     val sensitive: SqliteConnection
 
@@ -67,20 +70,20 @@ class Database(val directory: File) {
     // Declared after the two registries above so their initializers have run before `migrate`
     // touches anything (Kotlin runs property initializers and `init` blocks in declaration order).
     init {
-        directory.mkdirs()
+        check(directory.isDirectory || directory.mkdirs()) { "Database directory could not be created" }
         main = SqliteConnection(File(directory, MAIN_FILE).path)
-        sensitive = SqliteConnection(File(directory, SENSITIVE_FILE).path)
-        migrate(main, Migrations.main)
-        migrate(sensitive, Migrations.sensitive)
+        try {
+            sensitive = sensitiveStore.connection()
+            try {
+                migrate(main, Migrations.main)
+                migrate(sensitive, Migrations.sensitive)
+            } catch (failure: Throwable) { sensitive.closeHandle(); throw failure }
+        } catch (failure: Throwable) { main.closeHandle(); throw failure }
     }
 
     fun purgeSensitiveNamespace() {
-        sensitive.closeHandle()
-        for (suffix in listOf("", "-wal", "-shm", "-journal")) {
-            File(directory, SENSITIVE_FILE + suffix).delete()
-        }
-        sensitive.reopen()
-        migrate(sensitive, Migrations.sensitive)
+        sensitive.replaceHandle(cleanup = { sensitiveStore.purge() },
+            initialize = { migrate(sensitive, Migrations.sensitive) })
     }
 
     /**

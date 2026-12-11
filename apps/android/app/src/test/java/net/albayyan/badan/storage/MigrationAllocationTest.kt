@@ -145,7 +145,7 @@ class MigrationAllocationTest {
 
     /** The allocation is contiguous — a gap would mean a slot nobody owns and nobody can fill. */
     @Test fun allocationIsContiguousFromOne() {
-        assertEquals((1..12).toList(), MigrationAllocation.main.keys.sorted())
+        assertEquals((1..13).toList(), MigrationAllocation.main.keys.sorted())
         assertEquals((1..9).toList(), MigrationAllocation.sensitive.keys.sorted())
     }
 }

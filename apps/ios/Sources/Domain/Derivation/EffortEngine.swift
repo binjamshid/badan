@@ -138,6 +138,8 @@ final class EffortEngine {
                                 unit: registry.definitionOrFallback(MetricID.steps).canonicalUnit,
                                 recordIds: steps.ids)
         } else {
+            try derivation.invalidateDerived(metricId: MetricID.effortDay,
+                                             periodKey: "day:" + dayKey, at: clock.now())
             return nil
         }
 
@@ -156,6 +158,15 @@ final class EffortEngine {
     func computeWorkouts(from: Date, to: Date, tz: String = TimeZone.current.identifier) throws -> [EffortResult] {
         guard spec.isLoaded else { return [] }
         let profile = try profileProvider()
+        // Deleted workouts disappear from the live session query; explicitly withdraw their
+        // stored effort while keeping the session/derived audit rows intact.
+        for period in try derivation.liveDerivedPeriods(metricId: MetricID.effortWorkout,
+                                                       from: "session:", through: "session:\u{10ffff}") {
+            let id = String(period.dropFirst("session:".count))
+            if let session = try measurements.session(id: id), session.deletedAt != nil {
+                try derivation.invalidateDerived(metricId: MetricID.effortWorkout, periodKey: period, at: clock.now())
+            }
+        }
         var results: [EffortResult] = []
         for session in try measurements.sessions(kind: .workout, from: from, to: to) {
             if let result = try computeWorkout(session: session, profile: profile, tz: tz) {
@@ -186,7 +197,10 @@ final class EffortEngine {
         // No usable HR for this session: fall back to its recorded energy as the activity load, so a
         // logged workout never renders as zero effort just because HR was not captured.
         let reason: EffortReducedReason = (model == nil) ? .noHeartRateMax : .sparseHeartRate
-        guard let kcal = session.detail.workout?.totals.energyKcal, kcal > 0 else { return nil }
+        guard let kcal = session.detail.workout?.totals.energyKcal, kcal > 0 else {
+            try derivation.invalidateDerived(metricId: MetricID.effortWorkout, periodKey: periodKey, at: clock.now())
+            return nil
+        }
         let load = ActivityLoad(kind: .activeEnergy, magnitude: kcal, unit: "kcal", recordIds: [session.id])
         let result = EffortResult(periodKey: periodKey, variant: .reducedInput(load, reason: reason), score: nil)
         try persistReducedInput(result: result, load: load, metricId: MetricID.effortWorkout, algorithm: workoutAlgorithm)

@@ -66,44 +66,9 @@ struct CycleModuleServices {
 
     // MARK: - refreshAll
 
-    /// Called by UI after any write action (logging a period/flow/contraceptive-context change).
-    /// Five steps, in order — every one of them documented here so a future reader can verify
-    /// nothing was skipped:
-    ///
-    /// 1. Fetch live cycles/flowLogs/contraceptiveContext from the repositories.
-    /// 2. `prediction = CyclePredictionEngine.predictNextCycle(...)`; ALWAYS appended via
-    ///    `predictions.appendPrediction` (I2 — append-only, matches `DerivedTrend`'s "just append,
-    ///    latest wins on read" convention already used elsewhere in this codebase). No
-    ///    skip-if-unchanged check — appending on every real write action is the documented safe
-    ///    default for this slice.
-    /// 3. `phaseEstimate = CyclePredictionEngine.estimatePhase(...)`; always appended via
-    ///    `phaseEstimates.appendEstimate`.
-    /// 3b. A17/ADR-0010/D-24 (EPIC-39 CYCLE-12) — IFF `env.profile.fertileWindowMode != .suppressed`:
-    ///     `CycleFertileWindowEngine.estimateFertileWindow(...)`, always appended via
-    ///     `fertileWindowEstimates.appendEstimate`. Deliberately NOT unconditional like steps 2/3
-    ///     above: `fertileWindowMode` defaults to `.suppressed`, and this hard, user-declared gate
-    ///     lives HERE, outside the pure engine — while it holds, `CycleFertileWindowEngine` is never
-    ///     even CALLED, let alone persisted, satisfying this feature's own "no estimate computed
-    ///     until the setting is explicitly set" requirement structurally rather than by convention.
-    ///     Contrast this with the engine's OWN internal contraceptive-context suppression gate (an
-    ///     independent, always-applied floor that still runs — and still appends a `.suppressed` row
-    ///     — whenever this outer, mode-based gate is open); see `CycleFertileWindowEngine`'s own doc
-    ///     for the ceiling/floor framing.
-    /// 4. IFF `env.profile.cycleModuleEnabled` AND NOT `env.profile.cyclePredictionsPaused`:
-    ///    construct a SENSITIVE-backed `BaselineEngine` (derivation over
-    ///    `DerivationRepository(env.database.sensitive)`, measurements/registry/clock/deviceId from
-    ///    `env`'s own real properties — never `env`'s shared main-DB baselines engine) and call
-    ///    `CyclePhaseCovariateCoordinator.maybeRecomputePhaseConditionedBaselines`. This is the ONLY
-    ///    place in this slice that touches phase-conditioned baselines; consuming that data from
-    ///    HomeScreen/BodyScreen/DeviationEngine's own read paths is explicitly out of scope for this
-    ///    slice (tracked as later integration debt, not built here).
-    /// 5. `events = CycleAnomalyEngine.detectAnomalies(...)`. **Dedup rule**: a detected event is
-    ///    appended via `anomalies.appendEvent` ONLY IF there is no existing LIVE event (fetched via
-    ///    `anomalies.liveEvents()`, i.e. not soft-deleted) of the SAME `type` whose `state != .dismissed`
-    ///    already on file. `.active`/`.acknowledged`/`.suppressed` all count as "still live" for this
-    ///    check — only a user's explicit `.dismissed` lets a fresh detection of the same type land
-    ///    again. This is a simple type-based dedup so `refreshAll` can be called liberally (after
-    ///    every log action) without spamming duplicate cards for the same ongoing condition.
+    /// Refresh live inferences after logging. The user pause stops next-cycle forecasts,
+    /// phase estimates and phase-conditioned baselines while preserving raw records and
+    /// historical estimates. Fertile-window consent and anomaly detection keep their own gates.
     func refreshAll(asOf: Date) throws {
         // Step 1.
         let cycles = try cycleRecords.liveRecords()
@@ -113,23 +78,25 @@ struct CycleModuleServices {
             allFlowLogs.append(contentsOf: try flowLogs.liveLogs(cycleId: cycle.id))
         }
 
-        // Step 2. `CyclePredictionEngine` has no device-identity input (pure, storage-free — see
-        // its own file header's "STATED GAP" note), so every row it returns carries the documented
-        // placeholder `CyclePredictionEngine.unstampedOriginDeviceId`. This composition layer is the
-        // persistence boundary that note names as responsible for overwriting it with the real
-        // device id before the row is ever stored.
-        var prediction = CyclePredictionEngine.predictNextCycle(
-            history: cycles, contraceptiveContext: activeContraceptiveContext, asOf: asOf,
-            algorithmVersion: Self.predictionAlgorithmVersion)
-        prediction.originDeviceId = deviceId
-        try predictions.appendPrediction(prediction)
+        // Retain the last forecast for the existing anomaly policy, without computing a new
+        // forecast while paused. Live presentation uses the pause-aware accessors below.
+        var prediction = try predictions.latestPrediction()
+        var phaseEstimate: CyclePhaseEstimate?
+        if !env.profile.cyclePredictionsPaused {
+            var next = CyclePredictionEngine.predictNextCycle(
+                history: cycles, contraceptiveContext: activeContraceptiveContext, asOf: asOf,
+                algorithmVersion: Self.predictionAlgorithmVersion)
+            next.originDeviceId = deviceId
+            try predictions.appendPrediction(next)
+            prediction = next
 
-        // Step 3. Same stamping responsibility as step 2, above.
-        var phaseEstimate = CyclePredictionEngine.estimatePhase(
-            history: cycles, contraceptiveContext: activeContraceptiveContext, asOf: asOf,
-            algorithmVersion: Self.phaseEstimateAlgorithmVersion)
-        phaseEstimate.originDeviceId = deviceId
-        try phaseEstimates.appendEstimate(phaseEstimate)
+            var phase = CyclePredictionEngine.estimatePhase(
+                history: cycles, contraceptiveContext: activeContraceptiveContext, asOf: asOf,
+                algorithmVersion: Self.phaseEstimateAlgorithmVersion)
+            phase.originDeviceId = deviceId
+            try phaseEstimates.appendEstimate(phase)
+            phaseEstimate = phase
+        }
 
         // Step 3b. The user-declared ceiling gate — see this method's own doc comment above. Reads
         // `env.profile.fertileWindowMode` LIVE, exactly like step 4 below reads
@@ -144,7 +111,7 @@ struct CycleModuleServices {
         }
 
         // Step 4.
-        if env.profile.cycleModuleEnabled && !env.profile.cyclePredictionsPaused {
+        if env.profile.cycleModuleEnabled && !env.profile.cyclePredictionsPaused, let phaseEstimate {
             let sensitiveDerivation = DerivationRepository(env.database.sensitive)
             let sensitiveBaselines = BaselineEngine(
                 derivation: sensitiveDerivation, measurements: env.measurements,
@@ -163,6 +130,31 @@ struct CycleModuleServices {
         let typesAlreadyLive = Set(existingLive.filter { $0.state != .dismissed }.map(\.type))
         for event in detected where !typesAlreadyLive.contains(event.type) {
             try anomalies.appendEvent(event)
+        }
+    }
+
+    /// Live screens must not revive an old forecast or phase estimate while paused.
+    func currentPrediction() throws -> CyclePrediction? {
+        guard !env.profile.cyclePredictionsPaused else { return nil }
+        return try predictions.latestPrediction()
+    }
+
+    func currentPhaseEstimate(asOf: Date) throws -> CyclePhaseEstimate? {
+        guard !env.profile.cyclePredictionsPaused else { return nil }
+        return try phaseEstimates.latestEstimate(asOf: asOf)
+    }
+
+    /// Resume from today's retained raw history, rather than exposing the pre-pause dates.
+    /// If refreshing fails, retain the pause and let the caller show a retryable notice.
+    func setPredictionsPaused(_ paused: Bool, asOf: Date) throws {
+        let wasPaused = env.profile.cyclePredictionsPaused
+        env.update { $0.cyclePredictionsPaused = paused }
+        if wasPaused && !paused {
+            do { try refreshAll(asOf: asOf) }
+            catch {
+                env.update { $0.cyclePredictionsPaused = true }
+                throw error
+            }
         }
     }
 

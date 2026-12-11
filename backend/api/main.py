@@ -74,7 +74,7 @@ from threading import Lock
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from appattest import AttestationError, verify_assertion, verify_attestation
 from accounts import (
@@ -895,13 +895,18 @@ class FootprintItem(BaseModel):
     calibrationApplied: bool
 
 
-class FootprintBatchRequest(BaseModel):
+class FootprintBatchPayload(BaseModel):
+    """The closed methodology batch whose exact bytes an assertion authenticates."""
+
     model_config = {"extra": "forbid"}
 
     schemaVersion: int
     appVersion: str = Field(max_length=16, pattern=r"^[0-9]+\.[0-9]+(\.[0-9]+)?$")
     contractVersion: str = Field(max_length=16, pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")
     footprints: list[FootprintItem] = Field(min_length=1, max_length=MAX_FOOTPRINTS_PER_BATCH)
+
+
+class FootprintBatchRequest(FootprintBatchPayload):
     # The attestation proving this is a genuine app instance. Not part of the stored
     # payload and never written beside it — see `/v1/footprints`.
     #
@@ -968,6 +973,19 @@ async def submit_footprints(body: FootprintBatchRequest, request: Request):
         # G8: the assertion blob is caller-supplied content and never reaches the log.
         log.warning("footprint_rejected=true stage=verify")
         raise HTTPException(status_code=401, detail="unauthorized") from None
+
+    # The wire envelope duplicates these fields outside clientData. A valid signature over
+    # unrelated bytes is not authentication of that envelope. Compare validated semantic
+    # payloads so Foundation's JSON key order/whitespace remains immaterial, while rejecting
+    # unknown signed fields and any change to the content we will persist. Do this BEFORE
+    # consuming the counter: a mismatched envelope must not burn a legitimate submission.
+    try:
+        signed_batch = FootprintBatchPayload.model_validate_json(client_data)
+    except ValidationError:
+        raise HTTPException(status_code=401, detail="unauthorized") from None
+    envelope_payload = body.model_dump(include=set(FootprintBatchPayload.model_fields))
+    if signed_batch.model_dump() != envelope_payload:
+        raise HTTPException(status_code=401, detail="unauthorized")
 
     if not attested_key_store.advance_assertion_counter(key_id, counter):
         log.warning("footprint_rejected=true stage=replay")

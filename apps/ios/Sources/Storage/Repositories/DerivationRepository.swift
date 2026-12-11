@@ -51,6 +51,35 @@ final class DerivationRepository {
              .text(v.originDeviceId), .date(v.deletedAt)])
     }
 
+    func pendingDirtyDays() throws -> [(key: String, updatedAt: Date)] {
+        try db.query("SELECT day_key, updated_at FROM derivation_dirty_days ORDER BY day_key;")
+            .map { ($0.requireString("day_key"), $0.requireDate("updated_at")) }
+    }
+
+    /// Compare the captured marker: a concurrent later deletion must stay queued for retry.
+    func clearDirtyDay(_ key: String, updatedAt: Date) throws {
+        try db.run("DELETE FROM derivation_dirty_days WHERE day_key = ? AND updated_at = ?;",
+                   [.text(key), .date(updatedAt)])
+    }
+
+    /// Withdraw current eligibility after its inputs cease to support a result. Preserve every
+    /// value, algorithm, computation timestamp and manifest as audit history; only sync tombstone metadata
+    /// changes. Invalidate ALL live revisions so an older score cannot become current again.
+    func invalidateDerived(metricId: String, periodKey: String, at now: Date) throws {
+        try db.run("""
+            UPDATE derived_values SET deleted_at = ?, updated_at = ?
+            WHERE metric_id = ? AND period_key = ? AND deleted_at IS NULL;
+            """, [.date(now), .date(now), .text(metricId), .text(periodKey)])
+    }
+
+    /// Live periods inside a bounded evaluation window; avoids loading the entire score log.
+    func liveDerivedPeriods(metricId: String, from: String, through: String) throws -> [String] {
+        try db.query("""
+            SELECT DISTINCT period_key FROM derived_values
+            WHERE metric_id = ? AND period_key >= ? AND period_key <= ? AND deleted_at IS NULL;
+            """, [.text(metricId), .text(from), .text(through)]).compactMap { $0.string("period_key") }
+    }
+
     /// Latest derived value for a metric+period (latest-read over the append-only log).
     func latestDerived(metricId: String, periodKey: String) throws -> DerivedValue? {
         try db.query("SELECT * FROM derived_values WHERE metric_id = ? AND period_key = ? AND deleted_at IS NULL ORDER BY computed_at DESC LIMIT 1;",
@@ -111,8 +140,15 @@ final class DerivationRepository {
     /// those, so the freshest belief wins and the older row is RETAINED as auditable history rather
     /// than deleted. Served by `idx_baseline_lookup` (metric_id, covariate_context, valid_from DESC).
     func latestBaseline(metricId: String, context: String = "default") throws -> Baseline? {
-        try db.query("SELECT * FROM baselines WHERE metric_id = ? AND covariate_context = ? ORDER BY valid_from DESC, computed_at DESC LIMIT 1;",
+        try db.query("SELECT * FROM baselines WHERE metric_id = ? AND covariate_context = ? AND deleted_at IS NULL ORDER BY valid_from DESC, computed_at DESC LIMIT 1;",
                      [.text(metricId), .text(context)]).first.map(Self.readBaseline)
+    }
+
+    /// Withdraw every currently eligible band while keeping its numerical/audit fields intact.
+    /// Filtering only the newest revision would let an older unsupported band reappear.
+    func invalidateBaselines(metricId: String, context: String = "default", at now: Date) throws {
+        try db.run("UPDATE baselines SET deleted_at = ? WHERE metric_id = ? AND covariate_context = ? AND deleted_at IS NULL;",
+                   [.date(now), .text(metricId), .text(context)])
     }
 
     // MARK: - Readers

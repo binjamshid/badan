@@ -38,7 +38,8 @@ object MetricId {
     // Heart
     const val heartRate = "heart.hr"
     const val restingHeartRate = "heart.rhr"
-    const val hrv = "heart.hrv"
+    const val hrv = "heart.hrv" // SDNN only
+    const val hrvRmssd = "heart.hrv.rmssd"
     const val vo2Max = "heart.vo2max"
 
     // Activity

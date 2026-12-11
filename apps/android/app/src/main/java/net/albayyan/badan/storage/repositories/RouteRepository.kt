@@ -80,7 +80,7 @@ class RouteRepository(private val db: SqliteConnection) {
                 db.run(
                     """
                     UPDATE workout_routes SET session_id=?, point_count=?, start_at=?, end_at=?,
-                      ingested_at=?, updated_at=? WHERE id=?;
+                      ingested_at=?, updated_at=?, deleted_at=NULL WHERE id=?;
                     """,
                     listOf(
                         route.sessionId, points.size.toLong(), route.startAt, route.endAt,
@@ -115,7 +115,7 @@ class RouteRepository(private val db: SqliteConnection) {
         ).map { readRoute(it) }
 
     fun route(id: String): WorkoutRoute? =
-        db.query("SELECT * FROM workout_routes WHERE id = ?;", listOf(id)).firstOrNull()?.let { readRoute(it) }
+        db.query("SELECT * FROM workout_routes WHERE id = ? AND deleted_at IS NULL;", listOf(id)).firstOrNull()?.let { readRoute(it) }
 
     /**
      * A route's points in recorded order.

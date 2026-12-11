@@ -87,6 +87,9 @@ enum CycleHistoryStrings {
     static let confidentEstimate = LocalizedString(
         en: "This estimate reflects your longer recent pattern.",
         ar: "يعكس هذا التقدير نمطك الأطول في الفترة الأخيرة.")
+    static let userPredictionsPaused = LocalizedString(
+        en: "Predictions are paused. You can keep logging your cycle.",
+        ar: "التوقعات متوقفة مؤقتاً. يمكنك متابعة تسجيل دورتك.")
     static let predictionPaused = LocalizedString(
         en: "Estimates are paused while an active contraceptive context is logged.",
         ar: "التقديرات متوقفة مؤقتاً أثناء تسجيل سياق فعّال لوسيلة منع حمل.")
@@ -392,7 +395,7 @@ struct CycleHistoryScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: LoadKey(profile: env.profile, generation: env.dataGeneration)) { load() }
         .sheet(isPresented: $showAnatomySheet) {
-            if case .loaded(let data) = state, let prediction = data.prediction {
+            if !env.profile.cyclePredictionsPaused, case .loaded(let data) = state, let prediction = data.prediction {
                 CyclePredictionAnatomySheet(prediction: prediction, records: data.records)
             }
         }
@@ -412,8 +415,8 @@ struct CycleHistoryScreen: View {
             for record in records {
                 flowByCycle[record.id] = try services.flowLogs.liveLogs(cycleId: record.id)
             }
-            let prediction = try services.predictions.latestPrediction()
-            let phaseEstimate = try services.phaseEstimates.latestEstimate(asOf: env.now())
+            let prediction = try services.currentPrediction()
+            let phaseEstimate = try services.currentPhaseEstimate(asOf: env.now())
             // A17/ADR-0010/D-24 (EPIC-39 CYCLE-12): only ever non-nil once `fertileWindowMode !=
             // .suppressed` has caused `CycleModuleServices.refreshAll` to append at least one row —
             // while the user-declared mode default (`.suppressed`) holds, this is simply `nil`, and
@@ -438,13 +441,17 @@ struct CycleHistoryScreen: View {
         BadanCard {
             VStack(alignment: .leading, spacing: BadanSpace.space3) {
                 SectionHeader(env.s(CycleHistoryStrings.predictionSectionTitle)) {
-                    if let prediction = data.prediction, !prediction.inputCycleIds.isEmpty {
+                    if !env.profile.cyclePredictionsPaused, let prediction = data.prediction, !prediction.inputCycleIds.isEmpty {
                         Button(env.s(CycleHistoryStrings.whyThisEstimate)) { showAnatomySheet = true }
                             .font(BadanFont.link)
                             .frame(minHeight: BadanSpace.touchMin)
                     }
                 }
-                if let prediction = data.prediction {
+                if env.profile.cyclePredictionsPaused {
+                    Text(env.s(CycleHistoryStrings.userPredictionsPaused))
+                        .font(BadanFont.body)
+                        .foregroundStyle(BadanColor.textSecondary)
+                } else if let prediction = data.prediction {
                     predictionBody(prediction)
                 } else {
                     Text(env.s(CycleHistoryStrings.noEstimateYet))
@@ -491,7 +498,7 @@ struct CycleHistoryScreen: View {
 
     @ViewBuilder
     private func phaseSection(_ data: CycleHistoryData) -> some View {
-        if let estimate = data.phaseEstimate {
+        if !env.profile.cyclePredictionsPaused, let estimate = data.phaseEstimate {
             BadanCard {
                 VStack(alignment: .leading, spacing: BadanSpace.space2) {
                     SectionHeader(env.s(CycleHistoryStrings.phaseSectionTitle))

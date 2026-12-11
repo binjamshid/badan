@@ -5,6 +5,8 @@ import net.albayyan.badan.domain.BaselineMethod
 import net.albayyan.badan.domain.DerivedValue
 import net.albayyan.badan.domain.InputManifest
 import net.albayyan.badan.storage.JsonCoding
+import net.albayyan.badan.core.MILLIS_PER_DAY
+import net.albayyan.badan.domain.ingestion.DayAttribution
 import net.albayyan.badan.storage.sqlite.Row
 import net.albayyan.badan.storage.sqlite.SqliteConnection
 import net.albayyan.badan.storage.sqlite.Sql
@@ -25,6 +27,7 @@ import net.albayyan.badan.storage.sqlite.Sql
  */
 class DerivationRepository(private val db: SqliteConnection) {
 
+    /** Keep historical evidence while refusing live scores whose source set was withdrawn. */
     // MARK: - InputManifest
 
     fun insertManifest(m: InputManifest) {
@@ -125,15 +128,75 @@ class DerivationRepository(private val db: SqliteConnection) {
         )
     }
 
-    /**
-     * The current baseline for a metric+context: newest `valid_from`, and — now that migration 6
-     * lets two appended rows share a `valid_from` (the retry case) — newest `computed_at` among
-     * those, so the freshest belief wins and the older row is RETAINED as auditable history rather
-     * than deleted. Served by `idx_baseline_lookup` (metric_id, covariate_context, valid_from DESC).
-     */
+    /** Withdraw only evidence depending on removed facts; retain rows and queue historical periods. */
+    fun invalidateInputs(inputs: List<MeasurementRepository.WithdrawnInput>, at: Long, allBaselineMetrics: Set<String> = emptySet()) {
+        if (inputs.isEmpty()) return
+        val withdrawnIds = inputs.map { it.id }.toMutableSet()
+        for (input in inputs) {
+            if (input.metricId == null) continue
+            // A baseline excludes its evaluation day. One extra day covers calendar/DST boundaries.
+            val affected = if (input.metricId in allBaselineMetrics) {
+                db.query("SELECT id FROM baselines WHERE metric_id = ?;", listOf(input.metricId))
+            } else db.query("SELECT id FROM baselines WHERE metric_id = ? AND valid_from > ? AND valid_from <= ? + (window_days + 1) * ?;",
+                listOf(input.metricId, input.startAt, input.endAt, MILLIS_PER_DAY))
+            for (row in affected) {
+                val id = row.requireString("id")
+                db.run("INSERT OR IGNORE INTO baseline_invalidations (baseline_id, invalidated_at) VALUES (?, ?);", listOf(id, at))
+                withdrawnIds.add(id)
+            }
+        }
+        val bandWindows = inputs.mapNotNull { it.metricId }.distinct().associateWith { metric ->
+            db.query("SELECT MAX(window_days) AS days FROM baselines WHERE metric_id = ?;", listOf(metric))
+                .firstOrNull()?.getInt("days") ?: 0
+        }
+        val live = db.query("SELECT * FROM derived_values WHERE deleted_at IS NULL;").map { readDerived(it) }.toMutableList()
+        var changed: Boolean
+        do {
+            changed = false
+            val iterator = live.iterator()
+            while (iterator.hasNext()) {
+                val value = iterator.next()
+                val evidence = value.inputManifestId?.let { manifest(it)?.inputs }.orEmpty()
+                val depends = value.periodKey.removePrefix("session:") in withdrawnIds || evidence.any { ref ->
+                    ref.recordId in withdrawnIds || inputs.any { input ->
+                        // Effort and stress manifests summarize a day instead of naming each HR row.
+                        if (ref.metricId != input.metricId) false else {
+                            val deletedDay = DayAttribution.localDayKey(input.startAt, input.tzId)
+                            val syntheticDay = ref.recordId.startsWith("day:$deletedDay#")
+                            val readinessBand = value.metricId == "readiness.score" && value.periodKey.startsWith("day:") &&
+                                (input.metricId in allBaselineMetrics ||
+                                    DayAttribution.dateFromDayKey(value.periodKey.removePrefix("day:"), input.tzId)?.let {
+                                        it >= DayAttribution.startOfDay(input.startAt, input.tzId) && it <= input.endAt + ((bandWindows[input.metricId] ?: 0) + 1) * MILLIS_PER_DAY
+                                    } == true)
+                            val syntheticSession = if (ref.recordId.startsWith("session:")) {
+                                val id = ref.recordId.removePrefix("session:").substringBefore('#')
+                                db.query("SELECT id FROM sessions WHERE id = ? AND start_at <= ? AND end_at >= ?;",
+                                    listOf(id, input.endAt, input.startAt)).isNotEmpty()
+                            } else false
+                            syntheticDay || readinessBand || syntheticSession
+                        }
+                    }
+                }
+                if (!depends) continue
+                db.run("INSERT OR IGNORE INTO derivation_recompute_queue (period_key, requested_at) VALUES (?, ?);", listOf(value.periodKey, at))
+                db.run("UPDATE derived_values SET deleted_at = ?, updated_at = ? WHERE id = ?;", listOf(at, at, value.id))
+                withdrawnIds.add(value.id)
+                iterator.remove()
+                changed = true
+            }
+        } while (changed)
+    }
+
+    fun queuedRecomputationPeriods(): List<String> =
+        db.query("SELECT period_key FROM derivation_recompute_queue ORDER BY period_key;").map { it.requireString("period_key") }
+
+    fun completeRecomputationPeriod(period: String) =
+        db.run("DELETE FROM derivation_recompute_queue WHERE period_key = ?;", listOf(period))
+
+    /** Latest usable band; invalidated historical rows remain present as audit evidence. */
     fun latestBaseline(metricId: String, context: String = "default"): Baseline? =
         db.query(
-            "SELECT * FROM baselines WHERE metric_id = ? AND covariate_context = ? ORDER BY valid_from DESC, computed_at DESC LIMIT 1;",
+            "SELECT b.* FROM baselines b WHERE metric_id = ? AND covariate_context = ? AND NOT EXISTS (SELECT 1 FROM baseline_invalidations i WHERE i.baseline_id = b.id) ORDER BY valid_from DESC, computed_at DESC LIMIT 1;",
             listOf(metricId, context),
         ).firstOrNull()?.let { readBaseline(it) }
 

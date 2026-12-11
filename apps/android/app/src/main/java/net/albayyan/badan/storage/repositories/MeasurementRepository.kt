@@ -20,6 +20,69 @@ import net.albayyan.badan.storage.sqlite.SqliteConnection
  * re-ingest of the same upstream record is a no-op (sync-readiness / dedup discipline).
  */
 class MeasurementRepository(private val db: SqliteConnection) {
+    fun <T> transaction(block: () -> T): T = db.transaction(block)
+    data class WithdrawnInput(val id: String, val metricId: String?, val startAt: Long, val endAt: Long, val tzId: String)
+    data class DeletionImpact(val inputs: List<WithdrawnInput>, val sleepNights: Set<String>)
+
+    fun invalidateDerivedAfterDeletion(inputs: List<WithdrawnInput>, at: Long) {
+        if (inputs.isNotEmpty()) DerivationRepository(db).invalidateInputs(inputs, at)
+    }
+
+    /** Tombstone one HC UUID and timestamp-keyed children; unknown/live-absent IDs are no-ops. */
+    fun applyDeletion(deletion: net.albayyan.badan.platform.health.HealthRecordDeletion, at: Long): DeletionImpact {
+        val table = when (deletion.shape) {
+            net.albayyan.badan.platform.health.HcTypeMap.Shape.SAMPLE -> "raw_samples"
+            net.albayyan.badan.platform.health.HcTypeMap.Shape.INTERVAL -> "interval_records"
+            else -> "sessions"
+        }
+        val identity = "(external_id = ? OR substr(external_id, 1, length(?) + 1) = ? || '#')"
+        val metric = if (deletion.metricId != null && table != "sessions") " AND metric_id = ?" else ""
+        val params = mutableListOf<Any?>(deletion.externalId, deletion.externalId, deletion.externalId)
+        if (metric.isNotEmpty()) params.add(deletion.metricId)
+        val predicate = "$identity$metric AND ingestion_path = 'platformStore' AND deleted_at IS NULL"
+        val existing = db.query("SELECT * FROM $table WHERE $predicate;", params)
+        if (existing.isEmpty()) return DeletionImpact(emptyList(), emptySet())
+        val inputs = existing.map { row -> WithdrawnInput(row.requireString("id"),
+            if (table == "sessions") null else row.requireString("metric_id"), row.requireDate("start_at"),
+            row.getDate("end_at") ?: row.requireDate("start_at"), row.requireString("tz_id")) }
+        db.run("UPDATE $table SET deleted_at = ?, updated_at = ? WHERE $predicate;", listOf(at, at) + params)
+        val sessions = if (table == "sessions") existing else emptyList()
+        for (session in sessions) {
+            val id = session.requireString("id")
+            db.run("DELETE FROM session_stages WHERE session_id = ?;", listOf(id))
+            db.run("DELETE FROM route_points WHERE route_id IN (SELECT id FROM workout_routes WHERE session_id = ?);", listOf(id))
+            db.run("UPDATE workout_routes SET deleted_at = ?, updated_at = ? WHERE session_id = ? AND deleted_at IS NULL;", listOf(at, at, id))
+            db.run("UPDATE sessions SET suppressed_by = NULL, updated_at = ? WHERE suppressed_by = ?;", listOf(at, id))
+        }
+        val nights = sessions.filter { it.requireString("kind").startsWith("sleep") }.mapNotNull { it.getString("local_night") }.toSet()
+        return DeletionImpact(inputs, nights)
+    }
+
+    fun invalidateSleepRollups(night: String, at: Long): List<WithdrawnInput> {
+        val removed = mutableListOf<WithdrawnInput>()
+        for (metric in listOf("sleep.time_asleep", "sleep.time_in_bed", "sleep.deep", "sleep.rem", "sleep.light", "sleep.awake")) {
+            val external = "derived.$metric.$night"
+            removed.addAll(db.query("SELECT * FROM interval_records WHERE external_id = ? AND ingestion_path = 'derived' AND deleted_at IS NULL;", listOf(external)).map {
+                WithdrawnInput(it.requireString("id"), metric, it.requireDate("start_at"), it.requireDate("end_at"), it.requireString("tz_id"))
+            })
+            db.run("UPDATE interval_records SET deleted_at = ?, updated_at = ? WHERE external_id = ? AND ingestion_path = 'derived' AND deleted_at IS NULL;", listOf(at, at, external))
+        }
+        return removed
+    }
+
+    /** Method correction retains record IDs/provenance; no value conversion is performed. */
+    fun separateHealthConnectRmssd(at: Long): Boolean {
+        val predicate = "metric_id = 'heart.hrv' AND ingestion_path = 'platformStore' AND source_id IN (SELECT id FROM sources WHERE type = 'healthConnect')"
+        val count = db.query("SELECT COUNT(*) AS n FROM interval_records WHERE $predicate;").firstOrNull()?.getInt("n") ?: 0
+        if (count == 0) return false
+        val inputs = db.query("SELECT * FROM interval_records WHERE $predicate AND deleted_at IS NULL;").map {
+            WithdrawnInput(it.requireString("id"), "heart.hrv", it.requireDate("start_at"), it.requireDate("end_at"), it.requireString("tz_id"))
+        }
+        DerivationRepository(db).invalidateInputs(inputs, at, setOf("heart.hrv"))
+        db.run("UPDATE interval_records SET metric_id = 'heart.hrv.rmssd', updated_at = ? WHERE $predicate;", listOf(at))
+        return true
+    }
+
 
     // MARK: - RawSample
 
@@ -54,7 +117,7 @@ class MeasurementRepository(private val db: SqliteConnection) {
         db.run(
             """
             UPDATE raw_samples SET value=?, unit=?, original_value=?, original_unit=?, start_at=?, end_at=?,
-              tz_id=?, ingested_at=?, quality_flags=?, updated_at=? WHERE id=?;
+              tz_id=?, ingested_at=?, quality_flags=?, updated_at=?, deleted_at=NULL WHERE id=?;
             """,
             listOf(
                 s.value, s.unit, s.originalValue, s.originalUnit,
@@ -83,8 +146,11 @@ class MeasurementRepository(private val db: SqliteConnection) {
             val existing = firstId("interval_records", r.metricId, externalId, r.provenance.sourceId)
             if (existing != null) {
                 db.run(
-                    "UPDATE interval_records SET value=?, unit=?, coverage=?, ingested_at=?, updated_at=? WHERE id=?;",
-                    listOf(r.value, r.unit, r.coverage, r.provenance.ingestedAt, r.updatedAt, existing),
+                    "UPDATE interval_records SET value=?, unit=?, start_at=?, end_at=?, tz_id=?, aggregation=?, coverage=?, ingested_at=?, quality_flags=?, updated_at=?, deleted_at=NULL WHERE id=?;",
+                    listOf(r.value, r.unit, r.startAt, r.endAt, r.tzId, r.aggregation.code,
+                        r.coverage, r.provenance.ingestedAt,
+                        r.provenance.qualityFlags.takeIf { it.isNotEmpty() }?.joinToString(";") { it.code },
+                        r.updatedAt, existing),
                 )
                 return false
             }
@@ -134,7 +200,7 @@ class MeasurementRepository(private val db: SqliteConnection) {
                 // classification) actually converges to the latest truth on re-ingest instead of
                 // silently keeping stale values from the first write forever.
                 db.run(
-                    "UPDATE sessions SET subtype=?, start_at=?, end_at=?, tz_id=?, local_night=?, detail=?, ingested_at=?, quality_flags=?, updated_at=? WHERE id=?;",
+                    "UPDATE sessions SET subtype=?, start_at=?, end_at=?, tz_id=?, local_night=?, detail=?, ingested_at=?, quality_flags=?, updated_at=?, deleted_at=NULL WHERE id=?;",
                     listOf(
                         s.subtype, s.startAt, s.endAt, s.tzId, s.localNight, JsonCoding.encode(s.detail),
                         s.provenance.ingestedAt,
@@ -142,6 +208,11 @@ class MeasurementRepository(private val db: SqliteConnection) {
                         s.updatedAt, existing,
                     ),
                 )
+                db.run("DELETE FROM session_stages WHERE session_id = ?;", listOf(existing))
+                for (stage in stages) {
+                    db.run("INSERT INTO session_stages (session_id, seq, stage, start_at, end_at) VALUES (?, ?, ?, ?, ?);",
+                        listOf(existing, stage.seq.toLong(), stage.stage.code, stage.startAt, stage.endAt))
+                }
                 return false
             }
         }

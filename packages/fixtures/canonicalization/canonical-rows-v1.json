@@ -10,7 +10,10 @@
       "unit": "count",
       "canonicalUnit": "count",
       "canonicalValue": "8432",
-      "emittedBy": ["HcTypeMap:StepsRecord", "HKTypeMap:HKQuantityTypeIdentifierStepCount"],
+      "emittedBy": [
+        "HcTypeMap:StepsRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierStepCount"
+      ],
       "why": "Identity, asserted anyway: it is an identity only because Units.table says count and count share a base. A wrong adapter unit would throw here instead of round-tripping."
     },
     {
@@ -20,7 +23,9 @@
       "unit": "kJ",
       "canonicalUnit": "kJ",
       "canonicalValue": "2100",
-      "emittedBy": ["HcTypeMap:ActiveCaloriesBurnedRecord"],
+      "emittedBy": [
+        "HcTypeMap:ActiveCaloriesBurnedRecord"
+      ],
       "why": "Health Connect emits inKilojoules, which is already the registry canonical, so this leg does no arithmetic at all. Paired with active-energy-kilocalories below, which is the same metric arriving from iOS in the other unit."
     },
     {
@@ -30,7 +35,10 @@
       "unit": "m",
       "canonicalUnit": "m",
       "canonicalValue": "5432.5",
-      "emittedBy": ["HcTypeMap:DistanceRecord", "HKTypeMap:HKQuantityTypeIdentifierDistanceWalkingRunning"]
+      "emittedBy": [
+        "HcTypeMap:DistanceRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierDistanceWalkingRunning"
+      ]
     },
     {
       "id": "floors-count",
@@ -39,7 +47,10 @@
       "unit": "count",
       "canonicalUnit": "count",
       "canonicalValue": "12",
-      "emittedBy": ["HcTypeMap:FloorsClimbedRecord", "HKTypeMap:HKQuantityTypeIdentifierFlightsClimbed"]
+      "emittedBy": [
+        "HcTypeMap:FloorsClimbedRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierFlightsClimbed"
+      ]
     },
     {
       "id": "heart-rate-bpm",
@@ -48,7 +59,10 @@
       "unit": "bpm",
       "canonicalUnit": "bpm",
       "canonicalValue": "72",
-      "emittedBy": ["HcTypeMap:HeartRateRecord", "HKTypeMap:HKQuantityTypeIdentifierHeartRate"]
+      "emittedBy": [
+        "HcTypeMap:HeartRateRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierHeartRate"
+      ]
     },
     {
       "id": "resting-heart-rate-bpm",
@@ -57,7 +71,10 @@
       "unit": "bpm",
       "canonicalUnit": "bpm",
       "canonicalValue": "54",
-      "emittedBy": ["HcTypeMap:RestingHeartRateRecord", "HKTypeMap:HKQuantityTypeIdentifierRestingHeartRate"]
+      "emittedBy": [
+        "HcTypeMap:RestingHeartRateRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierRestingHeartRate"
+      ]
     },
     {
       "id": "hrv-milliseconds",
@@ -66,7 +83,21 @@
       "unit": "ms",
       "canonicalUnit": "ms",
       "canonicalValue": "61.5",
-      "emittedBy": ["HcTypeMap:HeartRateVariabilityRmssdRecord", "HKTypeMap:HKQuantityTypeIdentifierHeartRateVariabilitySDNN"],
+      "emittedBy": [
+        "HKTypeMap:HKQuantityTypeIdentifierHeartRateVariabilitySDNN"
+      ],
+      "why": "Both adapters deliberately read HRV out in milliseconds rather than seconds so this leg is an identity. ms and s share a base, so a platform that read it in s and forgot to relabel would land 0.0615 here — a thousandfold error that still converts cleanly."
+    },
+    {
+      "id": "hrv-milliseconds-rmssd",
+      "metricId": "heart.hrv.rmssd",
+      "value": "61.5",
+      "unit": "ms",
+      "canonicalUnit": "ms",
+      "canonicalValue": "61.5",
+      "emittedBy": [
+        "HcTypeMap:HeartRateVariabilityRmssdRecord"
+      ],
       "why": "Both adapters deliberately read HRV out in milliseconds rather than seconds so this leg is an identity. ms and s share a base, so a platform that read it in s and forgot to relabel would land 0.0615 here — a thousandfold error that still converts cleanly."
     },
     {
@@ -76,7 +107,10 @@
       "unit": "breaths/min",
       "canonicalUnit": "breaths/min",
       "canonicalValue": "14.2",
-      "emittedBy": ["HcTypeMap:RespiratoryRateRecord", "HKTypeMap:HKQuantityTypeIdentifierRespiratoryRate"],
+      "emittedBy": [
+        "HcTypeMap:RespiratoryRateRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierRespiratoryRate"
+      ],
       "why": "breaths/min is its OWN dimension in Units.table, not an alias of count/min, so a heart rate can never silently become a breathing rate. Both adapters must label breaths as breaths; if either regressed to count/min this row throws rather than converting."
     },
     {
@@ -86,7 +120,9 @@
       "unit": "%",
       "canonicalUnit": "percent",
       "canonicalValue": "97.5",
-      "emittedBy": ["HcTypeMap:OxygenSaturationRecord"],
+      "emittedBy": [
+        "HcTypeMap:OxygenSaturationRecord"
+      ],
       "why": "(DATA-02) The registry canonical spells this percent while Health Connect's adapter emits %; both resolve to the fraction base, so the stored number stays 0-100. If one platform ever treated % as the fraction itself, a 97.5% reading would be stored as 0.975 there and 97.5 here, and both would render plausibly on their own screen."
     },
     {
@@ -96,7 +132,9 @@
       "unit": "degC",
       "canonicalUnit": "degC",
       "canonicalValue": "-0.35",
-      "emittedBy": ["HcTypeMap:SkinTemperatureRecord"],
+      "emittedBy": [
+        "HcTypeMap:SkinTemperatureRecord"
+      ],
       "why": "A temperature DIFFERENCE, which is why the unit must stay degC on every platform: Units' degF spec carries the freezing-point offset, correct for a temperature and catastrophically wrong for a delta (+0.5 degF would canonicalize to about -17.5 degC). iOS has no counterpart row because HKTypeMap reads appleSleepingWristTemperature as an ABSOLUTE and deliberately stores nothing (strategy .authorizationOnly(.awaitingDerivation))."
     },
     {
@@ -106,7 +144,10 @@
       "unit": "kg",
       "canonicalUnit": "kg",
       "canonicalValue": "80.4",
-      "emittedBy": ["HcTypeMap:WeightRecord", "HKTypeMap:HKQuantityTypeIdentifierBodyMass"]
+      "emittedBy": [
+        "HcTypeMap:WeightRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierBodyMass"
+      ]
     },
     {
       "id": "body-fat-percent-sign",
@@ -115,7 +156,9 @@
       "unit": "%",
       "canonicalUnit": "percent",
       "canonicalValue": "22.5",
-      "emittedBy": ["HcTypeMap:BodyFatRecord"]
+      "emittedBy": [
+        "HcTypeMap:BodyFatRecord"
+      ]
     },
     {
       "id": "lean-mass-kilograms",
@@ -124,7 +167,10 @@
       "unit": "kg",
       "canonicalUnit": "kg",
       "canonicalValue": "62.3",
-      "emittedBy": ["HcTypeMap:LeanBodyMassRecord", "HKTypeMap:HKQuantityTypeIdentifierLeanBodyMass"]
+      "emittedBy": [
+        "HcTypeMap:LeanBodyMassRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierLeanBodyMass"
+      ]
     },
     {
       "id": "vo2max-ml-kg-min",
@@ -133,7 +179,10 @@
       "unit": "mL/kg/min",
       "canonicalUnit": "mL/kg/min",
       "canonicalValue": "48.2",
-      "emittedBy": ["HcTypeMap:Vo2MaxRecord", "HKTypeMap:HKQuantityTypeIdentifierVO2Max"]
+      "emittedBy": [
+        "HcTypeMap:Vo2MaxRecord",
+        "HKTypeMap:HKQuantityTypeIdentifierVO2Max"
+      ]
     },
     {
       "id": "active-energy-kilocalories",
@@ -142,7 +191,9 @@
       "unit": "kcal",
       "canonicalUnit": "kJ",
       "canonicalValue": "2092.0000012049923",
-      "emittedBy": ["HKTypeMap:HKQuantityTypeIdentifierActiveEnergyBurned"],
+      "emittedBy": [
+        "HKTypeMap:HKQuantityTypeIdentifierActiveEnergyBurned"
+      ],
       "why": "The kcal->kJ leg, which only iOS's adapter walks. A dropped conversion reads as a fourfold understatement of every day's energy and still looks plausible on a chart. The expected value is NOT 500*4.184 = 2092 exactly: Units.table stores the kJ leg as 0.239005736 (1/4.184 rounded to nine places) and DIVIDES by it, landing ~1.2e-6 relative high. That residue is pinned here on purpose — it is the number actually stored, and it must be the same number on both platforms."
     },
     {
@@ -152,7 +203,9 @@
       "unit": "kcal",
       "canonicalUnit": "kJ",
       "canonicalValue": "6694.400003855974",
-      "emittedBy": ["HKTypeMap:HKQuantityTypeIdentifierBasalEnergyBurned"],
+      "emittedBy": [
+        "HKTypeMap:HKQuantityTypeIdentifierBasalEnergyBurned"
+      ],
       "why": "Android has no counterpart: HcTypeMap declares TotalCaloriesBurnedRecord and deliberately does not ingest it, because Health Connect reports total (basal+active) expenditure and the registry has no total metric. The asymmetry is a known, documented gap, not a missing row."
     },
     {
@@ -162,7 +215,9 @@
       "unit": "fraction",
       "canonicalUnit": "percent",
       "canonicalValue": "97.5",
-      "emittedBy": ["HKTypeMap:HKQuantityTypeIdentifierOxygenSaturation"],
+      "emittedBy": [
+        "HKTypeMap:HKQuantityTypeIdentifierOxygenSaturation"
+      ],
       "why": "(DATA-02) HKUnit.percent() hands back 0.975 for a 97.5% reading, so HKTypeMap labels it fraction and lets Units scale it. Labelling it percent there would store 0.975 as '97.5 percent' — a hundredfold error the conversion would report as success. This row and spo2-percent-sign are the same reading arriving in the two platforms' two spellings and MUST produce the identical stored number."
     },
     {
@@ -172,7 +227,9 @@
       "unit": "fraction",
       "canonicalUnit": "percent",
       "canonicalValue": "22.5",
-      "emittedBy": ["HKTypeMap:HKQuantityTypeIdentifierBodyFatPercentage"],
+      "emittedBy": [
+        "HKTypeMap:HKQuantityTypeIdentifierBodyFatPercentage"
+      ],
       "why": "Same HKUnit.percent() fraction semantics as spo2-fraction; paired with body-fat-percent-sign for the same reason."
     },
     {
@@ -232,7 +289,9 @@
       "unit": "mmol/L",
       "canonicalUnit": "mmol/L",
       "canonicalValue": "5.4",
-      "emittedBy": ["HKTypeMap:HKQuantityTypeIdentifierBloodGlucose"],
+      "emittedBy": [
+        "HKTypeMap:HKQuantityTypeIdentifierBloodGlucose"
+      ],
       "why": "A21/D-26. HKTypeMap reads blood glucose out via HealthKit's dedicated molarity unit constructor (moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose) divided by liter), which is already the registry's canonical mmol/L, so this leg does no arithmetic — an identity end to end, same shape as steps-count. Android has no counterpart row yet: Health Connect ingestion for glucose is not part of A21's scope (platform-written HealthKit reads only)."
     },
     {

@@ -934,6 +934,36 @@ enum Schema {
             );
             """,
             "CREATE INDEX idx_metric_calibrations_latest ON metric_calibrations(metric_id, algorithm_id, computed_at DESC) WHERE deleted_at IS NULL;",
+        ]),
+        // Dirty local days survive a crash between upstream tombstones/import undo and scoring.
+        Migration(version: 12, statements: [
+            "CREATE TABLE derivation_dirty_days (day_key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL);",
+            "ALTER TABLE baselines ADD COLUMN deleted_at INTEGER;",
+            // SQLite cannot resolve stored IANA zones. UTC day plus both neighbours covers every
+            // local offset; sleep's explicit attribution is also queued. Only main health tables
+            // are scanned: sensitive measurements and their dates never cross this boundary.
+            """
+            INSERT INTO derivation_dirty_days(day_key, updated_at)
+            SELECT day_key, MAX(deleted_at) FROM (
+              SELECT date(start_at / 1000.0, 'unixepoch', offsets.delta) AS day_key, deleted_at
+              FROM raw_samples CROSS JOIN
+                (SELECT '-1 day' AS delta UNION ALL SELECT '+0 day' UNION ALL SELECT '+1 day') offsets
+              WHERE deleted_at IS NOT NULL
+              UNION ALL
+              SELECT date(start_at / 1000.0, 'unixepoch', offsets.delta), deleted_at
+              FROM interval_records CROSS JOIN
+                (SELECT '-1 day' AS delta UNION ALL SELECT '+0 day' UNION ALL SELECT '+1 day') offsets
+              WHERE deleted_at IS NOT NULL
+              UNION ALL
+              SELECT date(start_at / 1000.0, 'unixepoch', offsets.delta), deleted_at
+              FROM sessions CROSS JOIN
+                (SELECT '-1 day' AS delta UNION ALL SELECT '+0 day' UNION ALL SELECT '+1 day') offsets
+              WHERE deleted_at IS NOT NULL
+              UNION ALL
+              SELECT local_night, deleted_at FROM sessions
+              WHERE deleted_at IS NOT NULL AND local_night IS NOT NULL
+            ) WHERE day_key IS NOT NULL GROUP BY day_key;
+            """,
         ])]
     }
 
@@ -1579,10 +1609,15 @@ enum Schema {
             "CREATE UNIQUE INDEX idx_interval_identity ON interval_records(metric_id, external_id, source_id) WHERE external_id IS NOT NULL;",
             "CREATE INDEX idx_interval_metric_span_live ON interval_records(metric_id, start_at, end_at) WHERE deleted_at IS NULL AND suppressed_by IS NULL;",
         ]),
+        // BaselineRepository is also used for sensitive cycle-context bands. Eligibility must
+        // exist in this schema independently of main migration12; no sensitive dates are queued.
+        Migration(version: 10, statements: [
+            "ALTER TABLE baselines ADD COLUMN deleted_at INTEGER;",
+        ]),
         // Device-local card options and bookmarks. Store in the sensitive database so the user
         // can erase them through the existing purge. A sample deck and a personal deck have
         // separate rows. Neither row contains a finding or a measurement.
-        Migration(version: 10, statements: [
+        Migration(version: 11, statements: [
             """
             CREATE TABLE knowledge_deck_preferences (
               scope TEXT PRIMARY KEY,
