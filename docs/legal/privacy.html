@@ -69,8 +69,7 @@
     <p class="meta">Policy date: 9 October 2026 · Applies to BADAN for iOS, version 1.2</p>
     <p class="meta"><strong>Repository draft dated 22 November 2026.</strong> This draft describes the current repository build. The app and hosted policy have their own published text.</p>
 
-    <div class="callout">Your health history is stored on your device. Optional coach requests send your current
-      question, earlier messages in the open chat and a score summary. The optional BADAN account carries referral
+    <div class="callout">Your health history is stored on your device. Optional coach requests send only your current question and today's score summary, which you preview before sending. Earlier messages are not sent. The optional BADAN account carries referral
       information and may hold earlier purchase records. Your health history stays outside the account.</div>
 
     <h2>What BADAN is</h2>
@@ -104,7 +103,7 @@
 
     <p>BADAN requests iOS file protection and device backup exclusion for the health database directory on a
       best-effort basis. Depending on your display choices, a small summary can appear on widgets and your paired
-      Apple Watch. The widget and watch cache writers in this revision do not set an explicit backup exclusion. The
+      Apple Watch. The widget and watch caches request backup exclusion for their folder and file and check that it applied; a cache whose exclusion cannot be confirmed is deleted. The
       app has no cloud health-history sync. Choosing a share or file destination can create a copy there.</p>
 
     <h2>Advertising and tracking</h2>
@@ -114,9 +113,7 @@
     <h2>Optional online services</h2>
     <ul>
       <li><strong>AI coach.</strong> The coach is off by default. Enabling it verifies the app with Apple App
-        Attest and obtains an installation token. The service stores a token hash and attestation metadata. Each
-        request sends your current question, earlier questions and replies from the open chat, and the available
-        Readiness, Effort and Sleep summary for today, with confidence, method and date when available. BADAN
+        Attest and obtains an installation token. The service stores a token hash and attestation metadata. Each request sends only your current question and the available Readiness, Effort and Sleep summary for today, with confidence, method and date when available. You preview both before sending. Earlier questions and replies in the chat are not sent again. A question longer than 4,000 characters is refused on the device and nothing is sent. BADAN
         assembles the summary locally and shows it with the sent message. It does not automatically attach raw
         records. The BADAN service forwards requests through OpenRouter to a hosted AI model, with no chat-content
         storage in the BADAN service source. The hosted provider processes requests under its own policies. Turning
@@ -187,8 +184,7 @@
     <p class="meta">تاريخ السياسة: ٩ أكتوبر ٢٠٢٦ · تنطبق على بدن لنظام iOS، الإصدار 1.2</p>
     <p class="meta"><strong>مسودة المستودع بتاريخ ٢٢ نوفمبر ٢٠٢٦.</strong> تصف هذه المسودة إصدار التطبيق في المستودع الحالي. للتطبيق وصفحة السياسة المستضافة نصّهما المنشور.</p>
 
-    <div class="callout">يُحفظ سجلك الصحي على جهازك. ترسل طلبات المدرّب الذكي الاختيارية سؤالك الحالي والرسائل
-      السابقة في المحادثة المفتوحة وملخّصاً للدرجات. يحفظ حساب بدن الاختياري معلومات الإحالات وقد يحتفظ بسجلات مشتريات سابقة، ويظل سجلك
+    <div class="callout">يُحفظ سجلك الصحي على جهازك. ترسل طلبات المدرّب الذكي الاختيارية سؤالك الحالي وملخّص درجات اليوم فقط، وتعاينهما قبل الإرسال. ولا تُرسل الرسائل السابقة. يحفظ حساب بدن الاختياري معلومات الإحالات وقد يحتفظ بسجلات مشتريات سابقة، ويظل سجلك
       الصحي خارج الحساب.</div>
 
     <h2>ما هو بدن؟</h2>
@@ -214,8 +210,7 @@
       مشفّرة للسجلات الحساسة مثل الأدوية والأعراض وسكّر الدم واليوميات والتحاليل والدورة والحمل. تُحفظ المستندات
       المستوردة في مخزن محلي مشفّر. وللميزات الحساسة إعداداتها الخاصة.</p>
     <p>يحاول بدن تفعيل حماية ملفات iOS واستبعاد مجلد قواعد البيانات الصحية من النسخ الاحتياطية للجهاز. وقد يظهر
-      ملخّص صغير على الأدوات وساعة Apple Watch المقترنة حسب خيارات العرض. لا تضبط هذه المراجعة استبعاداً صريحاً
-      لملفات ملخّصات الأدوات والساعة من النسخ الاحتياطية. لا يزامن التطبيق سجلك الصحي مع السحابة. قد يؤدي اختيار
+      ملخّص صغير على الأدوات وساعة Apple Watch المقترنة حسب خيارات العرض. تطلب ملفات ملخّصات الأدوات والساعة استبعاد مجلدها وملفها من النسخ الاحتياطية وتتحقّق من تطبيقه، ويُحذف أي ملف لا يمكن تأكيد استبعاده. لا يزامن التطبيق سجلك الصحي مع السحابة. قد يؤدي اختيار
       وجهة للمشاركة أو الحفظ إلى إنشاء نسخة فيها.</p>
 
     <h2>الإعلانات والتتبّع</h2>
@@ -224,9 +219,7 @@
     <h2>الخدمات الاختيارية عبر الإنترنت</h2>
     <ul>
       <li><strong>المدرّب الذكي.</strong> يكون المدرّب معطّلاً افتراضياً. عند تفعيله، يتحقّق التطبيق من نفسه عبر
-        خدمة App Attest من Apple ويحصل على رمز خاص بتثبيته. تخزّن الخدمة تجزئة الرمز وبيانات التحقّق. يرسل كل طلب
-        سؤالك الحالي والأسئلة والردود السابقة في المحادثة المفتوحة وملخّص نتائج الجاهزية والجهد والنوم المتاحة لهذا
-        اليوم، مع مستوى الثقة وطريقة الحساب والتاريخ عند توفّرها. يُنشئ بدن الملخّص على جهازك ويعرضه مع الرسالة
+        خدمة App Attest من Apple ويحصل على رمز خاص بتثبيته. تخزّن الخدمة تجزئة الرمز وبيانات التحقّق. يرسل كل طلب سؤالك الحالي فقط وملخّص نتائج الجاهزية والجهد والنوم المتاحة لهذا اليوم، مع مستوى الثقة وطريقة الحساب والتاريخ عند توفّرها. تعاين الاثنين قبل الإرسال، ولا تُعاد الأسئلة والردود السابقة في المحادثة. ويُرفض على الجهاز أي سؤال يتجاوز 4,000 حرف ولا يُرسل شيء. يُنشئ بدن الملخّص على جهازك ويعرضه مع الرسالة
         المرسلة. ولا يُرفق السجلات الخام تلقائياً. تمرّر خدمة بدن الطلب عبر OpenRouter إلى نموذج مستضاف للذكاء
         الاصطناعي، ولا يتضمّن مصدر خدمة بدن آلية لتخزين محتوى المحادثة. يعالج المزوّد المستضيف الطلبات وفق سياساته
         الخاصة. يؤدي إيقاف المدرّب إلى مسح الرمز المحلي ومحاولة إبطاله لدى الخدمة. قد تستمر معالجة الطلبات التي
