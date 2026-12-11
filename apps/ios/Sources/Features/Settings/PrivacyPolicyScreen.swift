@@ -182,13 +182,13 @@ private enum PrivacyPolicyStrings {
                     en: "BADAN reaches the internet in exactly four situations, and each one is "
                         + "something you switched on or started yourself: an export you send to a "
                         + "destination you configured; the AI coach, if you enabled it, which sends "
-                        + "your question and nothing else; methodology feedback, if you enabled it, "
+                        + "your question and today's score summary and nothing else; methodology feedback, if you enabled it, "
                         + "described below; and your account, if you signed in, for account and referral actions. "
                         + "Nothing else in the app opens a connection — recording, "
                         + "scores and export files are all produced on this device.",
                     ar: "يتصل بدن بالإنترنت في أربع حالات فقط، وكلٌّ منها شيء فعّلته أو بدأته بنفسك: "
-                        + "تصدير ترسله إلى وجهة أعددتها؛ والمدرّب الذكي، إن فعّلته، ويرسل سؤالك ولا "
-                        + "شيء غيره؛ وملاحظات المنهجية، إن فعّلتها، الموضّحة أدناه؛ وإجراءات الحساب والإحالة، "
+                        + "تصدير ترسله إلى وجهة أعددتها؛ والمدرّب الذكي، إن فعّلته، ويرسل سؤالك وملخّص درجات اليوم "
+                        + "ولا شيء غيرهما؛ وملاحظات المنهجية، إن فعّلتها، الموضّحة أدناه؛ وإجراءات الحساب والإحالة، "
                         + "إن سجّلت الدخول. لا شيء آخر في التطبيق يفتح اتصالاً — "
                         + "فالتسجيل والدرجات وملفات التصدير تُنتَج على هذا الجهاز."),
                 // D-37, stated as a limit rather than as a reassurance. The last sentence is the
