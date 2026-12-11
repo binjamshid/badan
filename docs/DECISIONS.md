@@ -1005,3 +1005,11 @@ Still worth cross-linking from `CLAUDE.md` if its layout block ever expands:
 - **Compatibility:** Keep optional accounts and referrals. Preserve server routes and cached response shapes for older installed apps. Apple handles management of existing subscriptions.
 - **Supersession:** Replaces D-33 and D-40 for current app builds. Supersedes the purchase-based feature access part of D-44.
 - **Approval:** Owner directive to remove paywalls and make all features free.
+
+## D-46 — Android encryption device checks are deferred with the Android release
+
+- **Context:** Android sensitive-storage encryption (PR #18) merged with four known gaps: no test of a plaintext database left with a hot WAL by a killed process; a migration or key failure stops launch with no recovery screen (`Database.kt:73-81`); CI runs no `connectedAndroidTest`, so the real SQLCipher and Keystore proofs run only on a device; and `THIRD_PARTY_NOTICES.md` has no SQLite or SQLCipher entry.
+- **Choice:** Defer these checks and fixes together with Android release work. Do not ship an Android release until the instrumented suites have run on one device and the hot-WAL legacy test exists.
+- **Rationale:** No Android release is planned now. The gaps block a release, not merging to main.
+- **Migration impact:** None. Reversal means doing the device run and tests before the next Android release, as recommended.
+- **Approval:** Owner, 2026-12-11 ("android is deferred", answer to cleanup question Q-C).
