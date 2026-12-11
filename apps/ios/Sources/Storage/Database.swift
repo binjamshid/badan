@@ -191,6 +191,7 @@ final class Database {
         for migration in migrations where Int64(migration.version) > current {
             try conn.transaction {
                 for statement in migration.statements { try conn.execute(statement) }
+                try migration.repair?(conn)
                 try conn.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?);",
                              [.int(migration.version), .date(Date())])
             }

@@ -7,6 +7,10 @@ import Foundation
 struct Migration {
     let version: Int
     let statements: [String]
+    /// Optional idempotent step run after `statements`, inside the same transaction. Use it only
+    /// for schema repair that plain SQL cannot express conditionally (SQLite has no
+    /// `ADD COLUMN IF NOT EXISTS`).
+    var repair: ((SQLiteConnection) throws -> Void)? = nil
 }
 
 enum Schema {
@@ -1617,13 +1621,26 @@ enum Schema {
         // Device-local card options and bookmarks. Store in the sensitive database so the user
         // can erase them through the existing purge. A sample deck and a personal deck have
         // separate rows. Neither row contains a finding or a measurement.
+        //
+        // Pre-merge builds of the did-you-know branch created this table as sensitive v10. Such a
+        // database already records v10, so `migrate` skips main's v10 above. Both halves are
+        // therefore idempotent here: the table is created only if missing, and the repair adds
+        // `baselines.deleted_at` only if v10 never ran.
         Migration(version: 11, statements: [
             """
-            CREATE TABLE knowledge_deck_preferences (
+            CREATE TABLE IF NOT EXISTS knowledge_deck_preferences (
               scope TEXT PRIMARY KEY,
               preferences BLOB NOT NULL
             );
             """,
-        ])]
+        ], repair: ensureSensitiveBaselineDeletedAt)]
+    }
+
+    /// Adds the column main's sensitive v10 creates when a database skipped that migration.
+    /// A no-op when the column is already present or the table does not exist.
+    static func ensureSensitiveBaselineDeletedAt(_ conn: SQLiteConnection) throws {
+        let columns = Set(try conn.query("PRAGMA table_info(baselines);").compactMap { $0.string("name") })
+        guard !columns.isEmpty, !columns.contains("deleted_at") else { return }
+        try conn.execute("ALTER TABLE baselines ADD COLUMN deleted_at INTEGER;")
     }
 }

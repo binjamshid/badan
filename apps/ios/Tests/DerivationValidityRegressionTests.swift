@@ -318,7 +318,8 @@ final class DerivationValidityRegressionTests: XCTestCase {
         let connection = try SQLiteConnection(path: ":memory:")
         try Database.migrate(connection, Schema.sensitiveMigrations.filter { $0.version <= 9 })
         try Database.migrate(connection, Schema.sensitiveMigrations)
-        XCTAssertEqual(try connection.query("PRAGMA user_version;").first?.int("user_version"), 10)
+        XCTAssertEqual(try connection.query("PRAGMA user_version;").first?.int("user_version"),
+                       Int64(Schema.sensitiveMigrations.map(\.version).max() ?? 0))
         XCTAssertTrue(try connection.query("SELECT name FROM sqlite_master WHERE name = 'derivation_dirty_days';").isEmpty)
         let repository = DerivationRepository(connection)
         let sensitiveMeasurements = MeasurementRepository(connection)
