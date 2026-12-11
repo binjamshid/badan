@@ -391,6 +391,21 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: net.binjamshid.badan.tests
         CODE_SIGNING_ALLOWED: NO
 
+  BadanKnowledgeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: BadanKnowledgeUITests
+    dependencies:
+      - target: BADAN
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: net.binjamshid.badan.knowledge-ui-tests
+        TEST_TARGET_NAME: BADAN
+        CODE_SIGNING_ALLOWED: NO
+
 schemes:
   BADAN:
     build:
@@ -409,4 +424,13 @@ schemes:
     test:
       targets:
         - BadanWatchTests
+      gatherCoverageData: false
+  BadanKnowledgeUITests:
+    build:
+      targets:
+        BADAN: all
+        BadanKnowledgeUITests: [test]
+    test:
+      targets:
+        - BadanKnowledgeUITests
       gatherCoverageData: false

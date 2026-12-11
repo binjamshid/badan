@@ -12,8 +12,7 @@ struct InsightsScreen: View {
     @State private var vm = InsightsViewModel()
     /// UX-07: when set (Home's insight-card "Why?" link passes the insight that was actually
     /// tapped), the feed lands on / visually distinguishes that specific insight instead of
-    /// just opening at the top of the generic feed. `nil` — every other entry point (the tab
-    /// bar itself) — keeps today's behavior unchanged.
+    /// just opening at the top of the detailed feed.
     var focusInsightId: String? = nil
 
     var body: some View {
@@ -25,6 +24,16 @@ struct InsightsScreen: View {
             // case just below — this makes the whole-screen empty case use the same one.
             if case .empty = vm.state {
                 emptyScreen
+            } else if case .error(let message) = vm.state {
+                ScrollView {
+                    VStack(spacing: BadanSpace.space4) {
+                        EmptyStateView(icon: "exclamationmark.triangle", title: message, message: "",
+                                       actionTitle: env.s(LoadErrorCopy.retry)) {
+                            Task { await vm.load(env) }
+                        }
+                    }
+                    .padding(BadanSpace.space4)
+                }
             } else {
                 StatefulContainer(
                     vm.state,
@@ -36,7 +45,7 @@ struct InsightsScreen: View {
             }
         }
         .background(BadanColor.background)
-        .navigationTitle(env.s(Loc.tabInsights))
+        .navigationTitle(env.s(KnowledgeDeckCopy.detailedInsights))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: InsightsLoadKey(profile: env.profile, generation: env.dataGeneration)) { await vm.load(env) }
     }

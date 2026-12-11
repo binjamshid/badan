@@ -105,6 +105,7 @@ struct MainTabView: View {
     /// first tab); this binding preserves that (starts on Today) and additionally lets a tapped
     /// notification's deep link select the destination tab. Manual tab taps still work unchanged.
     @State private var selectedTab: MainTab = .today
+    @State private var insightsPath = NavigationPath()
 
     /// STUB-01/COMP-06 (post-onboarding data choice): whether `DataConnectionChoiceScreen` is
     /// presented. Tapping the (now-tappable) `SampleDataBanner` is this screen's one entry point
@@ -116,30 +117,35 @@ struct MainTabView: View {
         // Stable accessibilityIdentifiers on the five tabs anchor future UI tests to the
         // primary navigation without depending on (localized) visible labels. FEAT-300.
         TabView(selection: $selectedTab) {
-            NavigationStack { HomeScreen() }
+            tabRoot { HomeScreen() }
                 .tabItem { Label(env.s(Loc.tabToday), systemImage: "sun.max.fill") }
                 .accessibilityIdentifier("tab.today")
                 .tag(MainTab.today)
 
-            NavigationStack { BodyScreen() }
+            tabRoot { BodyScreen() }
                 .tabItem { Label(env.s(Loc.tabBody), systemImage: "figure.stand") }
                 .accessibilityIdentifier("tab.body")
                 .tag(MainTab.body)
 
-            NavigationStack { LogHubScreen() }
+            tabRoot { LogHubScreen() }
                 .tabItem { Label(env.s(Loc.tabLog), systemImage: "plus.circle.fill") }
                 .accessibilityIdentifier("tab.log")
                 .tag(MainTab.log)
 
-            NavigationStack { InsightsScreen() }
+            NavigationStack(path: $insightsPath) {
+                tabContent { KnowledgeDeckScreen() }
+            }
                 .tabItem { Label(env.s(Loc.tabInsights), systemImage: "sparkles") }
                 .accessibilityIdentifier("tab.insights")
                 .tag(MainTab.insights)
 
-            NavigationStack { SettingsScreen() }
+            tabRoot { SettingsScreen() }
                 .tabItem { Label(env.s(Loc.tabSettings), systemImage: "gearshape.fill") }
                 .accessibilityIdentifier("tab.settings")
                 .tag(MainTab.settings)
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == .insights { insightsPath = NavigationPath() }
         }
         // EPIC-32: a tapped notification sets `env.pendingDeepLink`; select its tab and clear it.
         // Deep links resolve to the destination tab (the evidence surface's top-level home) — see
@@ -148,22 +154,6 @@ struct MainTabView: View {
             if let link {
                 selectedTab = link.tab
                 env.pendingDeepLink = nil
-            }
-        }
-        // STUB-01/COMP-06: `safeAreaInset` on the `TabView` itself places the banner directly
-        // above the tab bar (each tab's own content gets the matching bottom inset reserved
-        // automatically) rather than floating over it — chosen over a plain `.overlay` so it
-        // never has to guess the tab bar's height across devices/Dynamic Type sizes.
-        .safeAreaInset(edge: .bottom) {
-            if showSampleDataBanner {
-                // STUB-01/COMP-06: the banner itself stays purely presentational (see its own
-                // doc — no dismiss control) — tappability and what tapping it opens are both
-                // this call site's concern, not the component's.
-                Button { showingDataChoice = true } label: {
-                    SampleDataBanner(language: env.language)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(Text(env.s(Self.sampleDataBannerHint)))
             }
         }
         .sheet(isPresented: $showingDataChoice) {
@@ -183,6 +173,24 @@ struct MainTabView: View {
         .onChange(of: showingDataChoice) { _, isPresented in
             if !isPresented { onDataChoiceDismissed?() }
         }
+    }
+
+    private func tabRoot<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        NavigationStack { tabContent(content) }
+    }
+
+    private func tabContent<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        // Keep the banner in the root page's content area so both navigation bars remain usable.
+        content()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if showSampleDataBanner {
+                    Button { showingDataChoice = true } label: {
+                        SampleDataBanner(language: env.language)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(Text(env.s(Self.sampleDataBannerHint)))
+                }
+            }
     }
 
     private static let sampleDataBannerHint = LocalizedString(
